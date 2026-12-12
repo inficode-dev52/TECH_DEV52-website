@@ -137,23 +137,11 @@ export default function AdminResourcePage({ resource }: { resource: string }) {
 
       if (creating) {
         const id = await createEntity(config.node, values as unknown as EntityRecord);
-        await writeAuditLog({
-          actorUid: user.uid,
-          actorEmail: user.email ?? "",
-          action: `${config.key}.create`,
-          target: id,
-          detail: title
-        });
+        await writeAuditLog(`${config.key}.create`, id, title);
         setNotice(`${config.title}: created "${title}".`);
       } else if (editing) {
         await updateEntity(config.node, editing.id, values as unknown as Partial<EntityRecord>);
-        await writeAuditLog({
-          actorUid: user.uid,
-          actorEmail: user.email ?? "",
-          action: `${config.key}.update`,
-          target: editing.id,
-          detail: title
-        });
+        await writeAuditLog(`${config.key}.update`, editing.id, title);
         setNotice(`${config.title}: updated "${title}".`);
       }
       setCreating(false);
@@ -172,12 +160,7 @@ export default function AdminResourcePage({ resource }: { resource: string }) {
     const current = (item as unknown as { status?: string }).status ?? "published";
     const next = current === "published" ? "draft" : "published";
     await updateEntity(config.node, item.id, { status: next } as Partial<EntityRecord>);
-    await writeAuditLog({
-      actorUid: user.uid,
-      actorEmail: user.email ?? "",
-      action: `${config.key}.${next}`,
-      target: item.id
-    });
+    await writeAuditLog(`${config.key}.${next}`, item.id);
     const list = await fetchList<EntityRecord>(config.node);
     setItems(list);
   }
@@ -186,12 +169,7 @@ export default function AdminResourcePage({ resource }: { resource: string }) {
     if (!user || !deleteTarget) return;
     const slug = (deleteTarget as unknown as { slug?: string }).slug;
     await deleteEntity(config.node, deleteTarget.id, slug);
-    await writeAuditLog({
-      actorUid: user.uid,
-      actorEmail: user.email ?? "",
-      action: `${config.key}.delete`,
-      target: deleteTarget.id
-    });
+    await writeAuditLog(`${config.key}.delete`, deleteTarget.id);
     setDeleteTarget(null);
     const list = await fetchList<EntityRecord>(config.node);
     setItems(list);

@@ -1,12 +1,13 @@
 import { errorJson, json, readJson, str } from "../lib/http";
-import { requireUser, updateAccount } from "../lib/firebase";
+import { isOwnerOrAdmin, lookupAccountByUid, requireUser, updateAccount, writeAuditEntry } from "../lib/firebase";
 import type { Env } from "../../env";
 
 const ROLES = new Set(["owner", "administrator", "support", "content", "none"]);
 
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const caller = await requireUser(request, env);
-  if (!caller || !(caller.admin && (caller.role === "owner" || caller.role === "administrator"))) {
+  if (!caller) return errorJson(401, "unauthenticated", "A valid Firebase ID token is required.");
+  if (!isOwnerOrAdmin(caller)) {
     return errorJson(403, "forbidden", "Only owner or administrator accounts can change roles.");
   }
 
@@ -19,9 +20,28 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     return errorJson(400, "self-demotion-guard", "Use a second owner account before changing your own role.");
   }
 
-  const customAttributes = role === "none" ? {} : { admin: true, role };
-  const ok = await updateAccount(env, { localId: uid, customAttributes, revokeRefreshTokens: true });
+  const target = await lookupAccountByUid(env, uid);
+  if (!target) return errorJson(404, "not-found", "Target account not found.");
+
+  const claims = { ...target.claims };
+  if (role === "none") {
+    delete claims.admin;
+    delete claims.role;
+  } else {
+    claims.admin = true;
+    claims.role = role;
+  }
+
+  const ok = await updateAccount(env, { localId: uid, customAttributes: claims, revokeRefreshTokens: true });
   if (!ok) return errorJson(502, "claims-failed", "The claim update was rejected by the identity service.");
+
+  await writeAuditEntry(env, {
+    actorUid: caller.uid,
+    actorEmail: caller.email ?? "",
+    action: "user.role",
+    target: uid,
+    detail: `role set to ${role}`
+  });
 
   return json({ set: true, role });
 };

@@ -10,7 +10,7 @@ import {
   onAuthStateChanged,
   type User
 } from "firebase/auth";
-import { ref, get, set, update, remove } from "firebase/database";
+import { ref, get, set, update } from "firebase/database";
 import { getFirebaseAuth, getFirebaseDatabase } from "../lib/firebase";
 import { callApi } from "../lib/api";
 import { CURRENT_TERMS_VERSION, CURRENT_PRIVACY_VERSION } from "../lib/config";
@@ -18,14 +18,24 @@ import type { AdminClaims, UserRole } from "../types";
 import { recordConsent } from "./consent";
 import { describeDevice } from "../lib/format";
 
+export type AgeBand = "16-plus" | "under-16";
+
 export interface RegisterInput {
   fullName: string;
   email: string;
   password: string;
   acceptedTerms: boolean;
   acknowledgedPrivacy: boolean;
-  ageConfirmed: boolean;
+  ageBand: AgeBand;
+  guardianName?: string;
+  guardianEmail?: string;
   marketingConsent: boolean;
+}
+
+export interface RegisterResult {
+  user: User;
+  pendingGuardianConsent: boolean;
+  guardianEmailStatus: "sent" | "unconfigured" | "failed" | "not-requested";
 }
 
 export function mapAuthError(code: string): string {
@@ -69,8 +79,12 @@ export async function getRoleClaims(): Promise<AdminClaims> {
   };
 }
 
-export async function register(input: RegisterInput): Promise<User> {
+export async function register(input: RegisterInput): Promise<RegisterResult> {
   const auth = getFirebaseAuth();
+  const isMinor = input.ageBand === "under-16";
+  if (isMinor && (!input.guardianName || !input.guardianEmail)) {
+    throw { code: "guardian-required" };
+  }
   const credential = await createUserWithEmailAndPassword(auth, input.email.trim(), input.password);
   const user = credential.user;
   await updateProfile(user, { displayName: input.fullName.trim() });
@@ -79,7 +93,7 @@ export async function register(input: RegisterInput): Promise<User> {
     displayName: input.fullName.trim(),
     email: input.email.trim().toLowerCase(),
     createdAt: Date.now(),
-    accountStatus: "active"
+    accountStatus: isMinor ? "pending-guardian-consent" : "active"
   });
   await recordConsent(user.uid, { category: "terms", status: "acknowledged", policyVersion: CURRENT_TERMS_VERSION });
   await recordConsent(user.uid, {
@@ -88,15 +102,40 @@ export async function register(input: RegisterInput): Promise<User> {
     policyVersion: CURRENT_PRIVACY_VERSION
   });
   await recordConsent(user.uid, { category: "age-eligibility", status: "acknowledged", policyVersion: CURRENT_TERMS_VERSION });
+  const marketingConsent = isMinor ? false : input.marketingConsent;
   await recordConsent(user.uid, {
     category: "marketing",
-    status: input.marketingConsent ? "granted" : "withdrawn",
+    status: marketingConsent ? "granted" : "withdrawn",
     policyVersion: CURRENT_PRIVACY_VERSION
   });
+  if (isMinor) {
+    await recordConsent(user.uid, {
+      category: "guardian-consent",
+      status: "pending",
+      policyVersion: CURRENT_PRIVACY_VERSION,
+      preferences: undefined
+    });
+  }
   await sendEmailVerification(user).catch(() => undefined);
   const token = await user.getIdToken();
-  await callApi("/auth/event", { type: "signup" }, { token });
-  return user;
+  await callApi("/auth/event", { type: "signup" }, { token }).catch(() => undefined);
+
+  if (!isMinor) {
+    return { user, pendingGuardianConsent: false, guardianEmailStatus: "not-requested" };
+  }
+
+  await signOut(auth);
+  const guardianResult = await callApi<{ requested: boolean }>(
+    "/email/guardian-consent",
+    { guardianEmail: input.guardianEmail, guardianName: input.guardianName },
+    { token }
+  );
+  const guardianEmailStatus = guardianResult.ok
+    ? "sent"
+    : guardianResult.code === "email-not-configured"
+      ? "unconfigured"
+      : "failed";
+  return { user, pendingGuardianConsent: true, guardianEmailStatus };
 }
 
 export interface LockoutStatus {
@@ -149,7 +188,17 @@ export async function login(email: string, password: string): Promise<LoginOutco
   try {
     const credential = await signInWithEmailAndPassword(auth, email.trim(), password);
     const token = await credential.user.getIdToken();
-    await callApi("/auth/event", { type: "login", sessionId: currentSessionId() }, { token });
+    const event = await callApi("/auth/event", { type: "login", sessionId: currentSessionId() }, { token });
+    if (!event.ok && event.status === 403 && (event.code === "account-locked" || event.code === "pending-guardian-consent" || event.code === "account-suspended")) {
+      await signOut(auth);
+      return {
+        ok: false,
+        message: event.message,
+        locked: event.code === "account-locked",
+        lockedUntil: null,
+        emailVerified: credential.user.emailVerified
+      };
+    }
     return { ok: true, user: credential.user, emailVerified: credential.user.emailVerified };
   } catch (error) {
     const code = (error as { code?: string }).code ?? "unknown";
@@ -173,16 +222,19 @@ export async function logout(): Promise<void> {
     const token = await user.getIdToken().catch(() => null);
     if (token) {
       await callApi("/auth/event", { type: "logout", sessionId: currentSessionId() }, { token }).catch(() => undefined);
+      await callApi("/auth/sessions/revoke", { sessionId: currentSessionId() }, { token }).catch(() => undefined);
     }
-    const db = getFirebaseDatabase();
-    await remove(ref(db, `sessions/${user.uid}/${currentSessionId()}`)).catch(() => undefined);
   }
   await signOut(auth);
 }
 
 export async function requestPasswordReset(email: string): Promise<void> {
   await sendPasswordResetEmail(getFirebaseAuth(), email.trim());
-  await callApi("/lockout/reset", { email }).catch(() => undefined);
+  const user = getFirebaseAuth().currentUser;
+  const token = user ? await user.getIdToken().catch(() => null) : null;
+  if (token) {
+    await callApi("/auth/event", { type: "password-reset-request", detail: "requested via forgot-password page" }, { token }).catch(() => undefined);
+  }
 }
 
 export async function resendVerificationEmail(): Promise<void> {

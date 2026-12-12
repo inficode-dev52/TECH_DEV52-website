@@ -31,6 +31,11 @@ export async function getLockState(env: Env, email: string, ipHash: string): Pro
   return { ...decision, attemptsRemaining: decision.locked ? 0 : decision.attemptsRemaining };
 }
 
+export async function isLocked(env: Env, email: string, ipHash: string): Promise<boolean> {
+  const entry = await loadEntry(env, email, ipHash);
+  return evaluateEntry(entry?.count ?? 0, entry?.lockedUntil ?? null, Date.now()).locked;
+}
+
 export async function registerFailure(env: Env, email: string, ipHash: string): Promise<LockState> {
   const accountHash = await sha256Hex(email.trim().toLowerCase());
   const entry = (await loadEntry(env, email, ipHash)) ?? { count: 0, updatedAt: 0 };
@@ -45,12 +50,7 @@ export async function registerFailure(env: Env, email: string, ipHash: string): 
   return { ...decision, attemptsRemaining: decision.locked ? 0 : decision.attemptsRemaining };
 }
 
-export async function resetFailures(env: Env, email: string, ipHash?: string): Promise<void> {
+export async function clearOwnFailures(env: Env, email: string, ipHash: string): Promise<void> {
   const accountHash = await sha256Hex(email.trim().toLowerCase());
-  if (ipHash) {
-    await rdbDelete(env, `loginProtection/${accountHash}/ips/${ipHash}`).catch(() => undefined);
-  } else {
-    await rdbDelete(env, `loginProtection/${accountHash}`).catch(() => undefined);
-  }
+  await rdbDelete(env, `loginProtection/${accountHash}/ips/${ipHash}`).catch(() => undefined);
 }
-

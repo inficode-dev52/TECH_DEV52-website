@@ -1,6 +1,7 @@
-import { errorJson, json, readJson, str, clientIp, userAgent } from "../lib/http";
-import { requireUser, rdbGet, rdbSet } from "../lib/firebase";
-import { resetFailures } from "../lib/lockout";
+import { errorJson, json, readJson, str, clientIp, userAgent, sha256Hex } from "../lib/http";
+import { pushId, requireUser, rdbGet, rdbSet, type VerifiedToken } from "../lib/firebase";
+import { clearOwnFailures, isLocked } from "../lib/lockout";
+import { checkRateLimit } from "../lib/rateLimit";
 import { describeDevice } from "../lib/firebase";
 import type { Env } from "../../env";
 
@@ -15,30 +16,50 @@ const ALLOWED_TYPES = new Set([
   "session-revoked"
 ]);
 
-const PUSH_ID_CHARS = "-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz";
+const UNVERIFIED_ALLOWED = new Set(["signup", "email-verification", "password-reset-request"]);
 
-function pushId(): string {
-  const chars = new Uint8Array(20);
-  crypto.getRandomValues(chars);
-  let id = "";
-  for (let i = 19; i >= 0; i--) id += PUSH_ID_CHARS[chars[i] & 63];
-  return id;
-}
-
-export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
-  const identity = await requireUser(request, env);
-  if (!identity) return errorJson(401, "unauthenticated", "A valid Firebase ID token is required.");
+export async function handleAuthEvent(
+  request: Request,
+  env: Env,
+  identity: VerifiedToken
+): Promise<Response> {
+  const ip = clientIp(request);
+  const limit = checkRateLimit(`auth-event:${identity.uid}:${ip}`, 60, 5 * 60 * 1000);
+  if (!limit.allowed) {
+    return errorJson(429, "rate-limited", `Too many requests. Retry in ${limit.retryAfterSeconds} seconds.`);
+  }
 
   const body = await readJson<{ type?: unknown; sessionId?: unknown; detail?: unknown }>(request);
   const type = str(body?.type, 40);
   if (!type || !ALLOWED_TYPES.has(type)) return errorJson(400, "invalid-request", "Unknown event type.");
 
+  if (!identity.emailVerified && !UNVERIFIED_ALLOWED.has(type)) {
+    return errorJson(403, "email-not-verified", "Verify your email address before using account features.");
+  }
+
   const profile = (await rdbGet(env, `users/${identity.uid}`)) as { accountStatus?: string } | null;
   if (profile?.accountStatus === "suspended") {
     return errorJson(403, "account-suspended", "This account is suspended.");
   }
+  if (profile?.accountStatus === "pending-guardian-consent") {
+    return errorJson(403, "pending-guardian-consent", "This account is waiting for guardian consent and cannot be used yet.");
+  }
 
-  const ip = clientIp(request);
+  if (type === "login" && identity.email) {
+    const ipHash = await sha256Hex(ip);
+    const locked = await isLocked(env, identity.email, ipHash);
+    if (locked) {
+      const eventId = pushId();
+      await rdbSet(env, `securityEvents/${identity.uid}/${eventId}`, {
+        type: "login-blocked-lockout",
+        at: Date.now(),
+        ip,
+        userAgent: userAgent(request)
+      });
+      return errorJson(403, "account-locked", "This account is temporarily locked after repeated failed sign-in attempts.");
+    }
+  }
+
   const ua = userAgent(request);
   const eventId = pushId();
   await rdbSet(env, `securityEvents/${identity.uid}/${eventId}`, {
@@ -62,8 +83,15 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   }
 
   if (type === "login" && identity.email) {
-    await resetFailures(env, identity.email);
+    const ipHash = await sha256Hex(ip);
+    await clearOwnFailures(env, identity.email, ipHash);
   }
 
   return json({ ok: true });
+}
+
+export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
+  const identity = await requireUser(request, env);
+  if (!identity) return errorJson(401, "unauthenticated", "A valid Firebase ID token is required.");
+  return handleAuthEvent(request, env, identity);
 };

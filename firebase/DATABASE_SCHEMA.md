@@ -46,9 +46,10 @@ Every node below lists its purpose, owner, readers, writers, validation and rete
 
 ### `/sessions/{uid}/{sessionId}`
 
-- **Schema**: `{sessionId, device, ip, createdAt, lastSeen}`. Written by `/api/auth/event` on login/signup (trusted IP); users may remove their own sessions (remote logout).
-- **Readers**: self + admin.
-- **Retention**: owner may delete; periodic cleanup is a documented owner task.
+- **Schema**: `{sessionId, device, ip, createdAt, lastSeen}`. Written **only by the backend** (`/api/auth/event` on login/signup, trusted IP). Client writes are denied by rules; revocation goes through `/api/auth/sessions/revoke` and `/api/auth/sessions/revoke-others`.
+- **Readers**: self + admin. **Writers**: backend only.
+- **Retention**: owner may request removal via the revoke endpoint; periodic cleanup is a documented owner task.
+- **Note**: removing a record does not terminate Firebase authentication on that device; only account-wide `revokeRefreshTokens` (revoke-others) does.
 
 ### `/securityEvents/{uid}/{eventId}`
 
@@ -66,6 +67,8 @@ Every node below lists its purpose, owner, readers, writers, validation and rete
 ## Support system
 
 ### `/tickets/{ticketId}`
+
+- **Writers**: users create-only (own `uid`, `status: "open"`); all subsequent updates (status, priority, assignment) are staff-only. Messages: create-only, ticket owner or staff.
 
 - **Schema**: `{ticketId, uid, email, category, subject, description, priority, status, assignedAdmin, createdAt, updatedAt}`.
 - **Readers**: ticket owner + staff claims. List reads by users require a query on `uid == auth.uid` (query-guarded).
@@ -100,7 +103,12 @@ Every node below lists its purpose, owner, readers, writers, validation and rete
 ### `/adminAuditLogs/{logId}` — append-only
 
 - **Schema**: `{actorUid, actorEmail, action, target?, detail?, at}`.
-- **Readers**: owner/administrator. **Writers**: staff create-only (`.write: !data.exists()`); no edits or deletes by anyone.
+- **Readers**: owner/administrator. **Writers**: backend only (`.write: false` for all clients) via `POST /api/admin/audit`; the actor identity is taken from the verified ID token.
+
+### `/setupState/owner`
+
+- **Schema**: `{email, localId, provisionedAt}` — the one-time owner-provisioning slot.
+- **Readers**: owner/administrator claims. **Writers**: backend only, through an ETag conditional PUT (atomic; a second provisioning attempt gets 409).
 
 ## Emulator testing
 

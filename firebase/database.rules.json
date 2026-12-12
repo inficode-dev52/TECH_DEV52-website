@@ -26,9 +26,9 @@
     "sessions": {
       "$uid": {
         ".read": "auth != null && (auth.uid == $uid || auth.token.admin == true || auth.token.role in ['owner','administrator'])",
+        ".write": false,
         "$sessionId": {
-          ".write": "auth != null && (auth.uid == $uid || auth.token.admin == true)",
-          ".validate": "newData.child('sessionId').val() == $sessionId"
+          ".write": false
         }
       }
     },
@@ -52,7 +52,11 @@
     },
     "projects": {
       ".read": "auth != null && (auth.token.admin == true || auth.token.role in ['owner','administrator','content'] || (query.orderByChild == 'status' && query.equalTo == 'published'))",
-      ".indexOn": ["status", "featured", "sortOrder"],
+      ".indexOn": [
+        "status",
+        "featured",
+        "sortOrder"
+      ],
       "$projectId": {
         ".read": "auth != null && (auth.token.admin == true || auth.token.role in ['owner','administrator','content'] || data.child('status').val() == 'published')",
         ".write": "auth != null && (auth.token.admin == true || auth.token.role in ['owner','administrator','content'])",
@@ -61,7 +65,10 @@
     },
     "articles": {
       ".read": "auth != null && (auth.token.admin == true || auth.token.role in ['owner','administrator','content'] || (query.orderByChild == 'status' && query.equalTo == 'published'))",
-      ".indexOn": ["status", "publishedAt"],
+      ".indexOn": [
+        "status",
+        "publishedAt"
+      ],
       "$articleId": {
         ".read": "auth != null && (auth.token.admin == true || auth.token.role in ['owner','administrator','content'] || data.child('status').val() == 'published')",
         ".write": "auth != null && (auth.token.admin == true || auth.token.role in ['owner','administrator','content'])",
@@ -70,7 +77,10 @@
     },
     "services": {
       ".read": "auth != null && (auth.token.admin == true || auth.token.role in ['owner','administrator','content'] || (query.orderByChild == 'status' && query.equalTo == 'published'))",
-      ".indexOn": ["status", "sortOrder"],
+      ".indexOn": [
+        "status",
+        "sortOrder"
+      ],
       "$serviceId": {
         ".read": "auth != null && (auth.token.admin == true || auth.token.role in ['owner','administrator','content'] || data.child('status').val() == 'published')",
         ".write": "auth != null && (auth.token.admin == true || auth.token.role in ['owner','administrator','content'])"
@@ -78,7 +88,10 @@
     },
     "faqs": {
       ".read": "auth != null && (auth.token.admin == true || auth.token.role in ['owner','administrator','content'] || (query.orderByChild == 'status' && query.equalTo == 'published'))",
-      ".indexOn": ["status", "sortOrder"],
+      ".indexOn": [
+        "status",
+        "sortOrder"
+      ],
       "$faqId": {
         ".read": "auth != null && (auth.token.admin == true || auth.token.role in ['owner','administrator','content'] || data.child('status').val() == 'published')",
         ".write": "auth != null && (auth.token.admin == true || auth.token.role in ['owner','administrator','content'])"
@@ -86,7 +99,10 @@
     },
     "announcements": {
       ".read": "auth != null && (auth.token.admin == true || auth.token.role in ['owner','administrator','content'] || (query.orderByChild == 'status' && query.equalTo == 'published'))",
-      ".indexOn": ["status", "createdAt"],
+      ".indexOn": [
+        "status",
+        "createdAt"
+      ],
       "$announcementId": {
         ".read": "auth != null && (auth.token.admin == true || auth.token.role in ['owner','administrator','content'] || data.child('status').val() == 'published')",
         ".write": "auth != null && (auth.token.admin == true || auth.token.role in ['owner','administrator','content'])"
@@ -94,7 +110,9 @@
     },
     "legalDocuments": {
       ".read": "auth != null && (auth.token.admin == true || auth.token.role in ['owner','administrator','content'] || (query.orderByChild == 'status' && query.equalTo == 'published'))",
-      ".indexOn": ["status"],
+      ".indexOn": [
+        "status"
+      ],
       "$documentId": {
         ".read": "auth != null && (auth.token.admin == true || auth.token.role in ['owner','administrator','content'] || data.child('status').val() == 'published')",
         ".write": "auth != null && (auth.token.admin == true || auth.token.role in ['owner','administrator','content'])"
@@ -108,18 +126,22 @@
     },
     "tickets": {
       ".read": "auth != null && (auth.token.admin == true || auth.token.role in ['owner','administrator','support'] || (query.orderByChild == 'uid' && query.equalTo == auth.uid))",
-      ".indexOn": ["uid", "status", "updatedAt"],
+      ".indexOn": [
+        "uid",
+        "status",
+        "updatedAt"
+      ],
       "$ticketId": {
         ".read": "auth != null && (auth.token.admin == true || auth.token.role in ['owner','administrator','support'] || data.child('uid').val() == auth.uid)",
-        ".write": "auth != null && (auth.token.admin == true || auth.token.role in ['owner','administrator','support'] || (data.exists() && auth.uid == data.child('uid').val() && newData.exists()))",
-        ".validate": "newData.child('uid').isString() && newData.child('status').val() in ['open','in-progress','waiting-user','resolved','closed'] && newData.child('priority').val() in ['low','medium','high']"
+        ".write": "auth != null && (auth.token.admin == true || auth.token.role in ['owner','administrator','support'] || (!data.exists() && auth.uid == newData.child('uid').val() && newData.child('uid').isString() && newData.child('status').val() == 'open' && newData.child('email').isString()))",
+        ".validate": "newData.child('uid').isString() && newData.child('status').val() in ['open','in-progress','waiting-user','resolved','closed'] && newData.child('priority').val() in ['low','medium','high'] && newData.child('subject').isString() && newData.child('subject').val().length <= 140"
       }
     },
     "ticketMessages": {
       "$ticketId": {
         ".read": "auth != null && (auth.token.admin == true || auth.token.role in ['owner','administrator','support'] || root.child('tickets').child($ticketId).child('uid').val() == auth.uid)",
         "$messageId": {
-          ".write": "auth != null && ((!data.exists() && newData.child('role').val() == 'user' && auth.uid == newData.child('uid').val()) || ((auth.token.admin == true || auth.token.role in ['owner','administrator','support']) && newData.child('role').val() == 'admin'))",
+          ".write": "auth != null && !data.exists() && ((newData.child('role').val() == 'user' && auth.uid == newData.child('uid').val() && root.child('tickets').child($ticketId).child('uid').val() == auth.uid) || (newData.child('role').val() == 'admin' && (auth.token.admin == true || auth.token.role in ['owner','administrator','support'])))",
           ".validate": "newData.child('body').isString() && newData.child('body').val().length > 0 && newData.child('body').val().length <= 5000 && newData.child('role').val() in ['user','admin']"
         }
       }
@@ -127,15 +149,18 @@
     "ticketNotes": {
       "$ticketId": {
         ".read": "auth != null && (auth.token.admin == true || auth.token.role in ['owner','administrator','support'])",
-        ".write": "auth != null && (auth.token.admin == true || auth.token.role in ['owner','administrator','support'])",
+        ".write": "auth != null && !data.exists() && (auth.token.admin == true || auth.token.role in ['owner','administrator','support'])",
         "$noteId": {
+          ".write": "auth != null && !data.exists() && (auth.token.admin == true || auth.token.role in ['owner','administrator','support'])",
           ".validate": "newData.child('body').isString() && newData.child('body').val().length > 0 && newData.child('body').val().length <= 5000"
         }
       }
     },
     "clientAssignments": {
       ".read": "auth != null && (auth.token.admin == true || auth.token.role in ['owner','administrator','support'] || (query.orderByChild == 'clientUid' && query.equalTo == auth.uid))",
-      ".indexOn": ["clientUid"],
+      ".indexOn": [
+        "clientUid"
+      ],
       "$assignmentId": {
         ".read": "auth != null && (auth.token.admin == true || auth.token.role in ['owner','administrator','support'] || data.child('clientUid').val() == auth.uid)",
         ".write": "auth != null && (auth.token.admin == true || auth.token.role in ['owner','administrator'])",
@@ -148,7 +173,10 @@
     },
     "privacyRequests": {
       ".read": "auth != null && (auth.token.admin == true || auth.token.role in ['owner','administrator'] || (query.orderByChild == 'uid' && query.equalTo == auth.uid))",
-      ".indexOn": ["uid", "status"],
+      ".indexOn": [
+        "uid",
+        "status"
+      ],
       "$requestId": {
         ".read": "auth != null && (auth.token.admin == true || auth.token.role in ['owner','administrator'] || data.child('uid').val() == auth.uid)",
         ".write": "auth != null && ((auth.token.admin == true || auth.token.role in ['owner','administrator']) || (!data.exists() && auth.uid == newData.child('uid').val()))"
@@ -156,8 +184,15 @@
     },
     "adminAuditLogs": {
       ".read": "auth != null && (auth.token.admin == true || auth.token.role in ['owner','administrator'])",
+      ".write": false,
       "$logId": {
-        ".write": "auth != null && !data.exists() && (auth.token.admin == true || auth.token.role in ['owner','administrator','support','content'])"
+        ".write": false
+      }
+    },
+    "setupState": {
+      "owner": {
+        ".read": "auth != null && (auth.token.admin == true || auth.token.role in ['owner','administrator'])",
+        ".write": false
       }
     }
   }

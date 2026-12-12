@@ -1,9 +1,10 @@
-import { lazy, Suspense, type ReactNode } from "react";
+import { lazy, Suspense, useState, type ReactNode } from "react";
 import { Route, Routes, useLocation } from "react-router-dom";
 import SiteLayout from "./components/Layout";
-import { SkeletonCard } from "./components/ui";
+import { Alert, Button, Card, SkeletonCard } from "./components/ui";
 import CookieConsent from "./features/privacy/CookieConsent";
 import { useAuth } from "./hooks/useAuth";
+import { resendVerificationEmail, logout } from "./services/auth";
 
 const HomePage = lazy(() => import("./pages/HomePage"));
 const AboutPage = lazy(() => import("./pages/AboutPage"));
@@ -59,6 +60,52 @@ function lazyEl(node: ReactNode): ReactNode {
   return <Suspense fallback={<RouteFallback />}>{node}</Suspense>;
 }
 
+function VerificationRequiredPanel() {
+  const [resent, setResent] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function resend() {
+    setBusy(true);
+    setError(null);
+    try {
+      await resendVerificationEmail();
+      setResent(true);
+    } catch {
+      setError("The verification email could not be sent. Try again in a few minutes.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="container section-tight">
+      <Card>
+        <h1>Verify your email address</h1>
+        <p className="muted">
+          Protected account features are available only after your email address is verified. This is enforced on the
+          trusted backend: sign-in events for unverified accounts are rejected outside of signup, email verification
+          and password reset.
+        </p>
+        {resent ? <Alert tone="success">Verification email sent. Check your inbox and follow the link.</Alert> : null}
+        {error ? <Alert tone="danger">{error}</Alert> : null}
+        <div className="row">
+          <Button onClick={resend} disabled={busy} className="btn btn-primary">
+            {busy ? "Sending…" : "Resend verification email"}
+          </Button>
+          <Button variant="secondary" onClick={() => logout().catch(() => undefined)} className="btn btn-secondary">
+            Sign out
+          </Button>
+        </div>
+        <p className="small muted mt-1">
+          After verifying, reload this page. If the status does not update, sign out and sign in again so a fresh
+          token with the verified flag is issued.
+        </p>
+      </Card>
+    </div>
+  );
+}
+
 function RequireAuth({
   children,
   admin,
@@ -79,6 +126,9 @@ function RequireAuth({
   }
   if (!user) {
     return <LoginPage redirectTo={location.pathname} embedded />;
+  }
+  if (!user.emailVerified) {
+    return <VerificationRequiredPanel />;
   }
   if (admin && !isAdmin && !canManageContent && !canManageTickets) {
     return (

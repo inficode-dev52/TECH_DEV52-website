@@ -33,15 +33,15 @@ export default function DashboardSecurity() {
 
   async function revoke(id: string) {
     if (!user) return;
-    await endSession(user.uid, id);
-    setNotice("Session record removed. If that device is still signed in, it will keep working until its token refresh window ends — change your password to force it out.");
+    const result = await endSession(user.uid, id);
+    setNotice(result.semantics);
     load();
   }
 
   async function revokeOthers() {
     if (!user) return;
-    const count = await endOtherSessions(user.uid, current);
-    setNotice(`${count} other session record(s) removed. For full sign-out on those devices, change your password.`);
+    const result = await endOtherSessions(user.uid, current);
+    setNotice(result.semantics);
     load();
   }
 
@@ -54,13 +54,15 @@ export default function DashboardSecurity() {
         <div className="row-between">
           <h3 className="mb-0">Active sessions</h3>
           <Button variant="secondary" className="btn-sm" onClick={() => void revokeOthers()}>
-            Remove all other sessions
+            Revoke all tokens &amp; other sessions
           </Button>
         </div>
         <p className="muted small mt-1">
-          Session records describe recent activity recorded by the backend. Sign-in itself uses Firebase's browser
-          session (short-lived tokens refreshed roughly hourly) — this is not an HttpOnly cookie session, and removing
-          a record here does not by itself revoke a device's refresh token. Changing your password does.
+          Session records are managed by the trusted backend. Sign-in itself uses Firebase's browser session
+          (short-lived tokens refreshed roughly hourly) — this is not an HttpOnly cookie session. "Revoke" removes the
+          trusted record for that device; it does not by itself terminate Firebase authentication there. "Revoke all
+          tokens &amp; other sessions" performs a real account-wide refresh-token revocation on the Firebase identity
+          service, so every device is signed out within one hour, and also removes the other session records.
         </p>
         {sessions.length === 0 ? (
           <p className="muted small">No session records. They are created by the backend when you sign in.</p>

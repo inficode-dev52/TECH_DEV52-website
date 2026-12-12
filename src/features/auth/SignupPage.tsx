@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useSeo } from "../../hooks/useSeo";
-import { mapAuthError, register } from "../../services/auth";
+import { mapAuthError, register, type AgeBand, type RegisterResult } from "../../services/auth";
 import { PageHeader } from "../../components/PageHeader";
-import { Alert, Button, Card, Checkbox, Field, TextInput } from "../../components/ui";
+import { Alert, Button, Card, Checkbox, Field, Select, TextInput } from "../../components/ui";
 import { validateName, validatePassword, isValidEmail } from "../../lib/validation";
 import { CURRENT_TERMS_VERSION } from "../../lib/config";
 
@@ -21,11 +21,13 @@ export default function SignupPage() {
   const [confirm, setConfirm] = useState("");
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [acknowledgedPrivacy, setAcknowledgedPrivacy] = useState(false);
-  const [ageConfirmed, setAgeConfirmed] = useState(false);
+  const [ageBand, setAgeBand] = useState<AgeBand>("16-plus");
+  const [guardianName, setGuardianName] = useState("");
+  const [guardianEmail, setGuardianEmail] = useState("");
   const [marketingConsent, setMarketingConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState(false);
+  const [result, setResult] = useState<RegisterResult | null>(null);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -39,14 +41,31 @@ export default function SignupPage() {
     if (password !== confirm) return setError("Passwords do not match.");
     if (!acceptedTerms) return setError("You must accept the Terms & Conditions to create an account.");
     if (!acknowledgedPrivacy) return setError("Please acknowledge the Privacy Policy to continue.");
-    if (!ageConfirmed) return setError("Please confirm the age eligibility statement to continue.");
+    if (ageBand === "under-16") {
+      if (!guardianName.trim()) return setError("A parent or guardian name is required for registration under 16.");
+      if (!isValidEmail(guardianEmail)) return setError("A valid parent or guardian email address is required.");
+      if (guardianEmail.trim().toLowerCase() === email.trim().toLowerCase()) {
+        return setError("The guardian email must belong to a parent or guardian, not the account holder.");
+      }
+    }
 
     setBusy(true);
     try {
-      await register({ fullName, email, password, acceptedTerms, acknowledgedPrivacy, ageConfirmed, marketingConsent });
-      setDone(true);
+      const registration = await register({
+        fullName,
+        email,
+        password,
+        acceptedTerms,
+        acknowledgedPrivacy,
+        ageBand,
+        guardianName: ageBand === "under-16" ? guardianName.trim() : undefined,
+        guardianEmail: ageBand === "under-16" ? guardianEmail.trim() : undefined,
+        marketingConsent: ageBand === "under-16" ? false : marketingConsent
+      });
+      setResult(registration);
     } catch (err) {
-      setError(mapAuthError((err as { code?: string }).code ?? "unknown"));
+      const code = (err as { code?: string }).code ?? "unknown";
+      setError(code === "guardian-required" ? "Guardian details are required for registration under 16." : mapAuthError(code));
     } finally {
       setBusy(false);
     }
@@ -63,11 +82,35 @@ export default function SignupPage() {
       <section className="section-tight">
         <div className="container grid grid-2">
           <Card>
-            {done ? (
+            {result && result.pendingGuardianConsent ? (
+              <>
+                <Alert tone="warning">
+                  Account created, but it is waiting for guardian consent. It cannot be used to sign in yet.
+                </Alert>
+                <p className="small">
+                  A consent request was sent to the guardian email you provided. The account status is
+                  {" "}<strong>pending guardian consent</strong> and sign-in stays disabled until consent is confirmed
+                  and the studio activates the account.
+                </p>
+                <p className="small muted">
+                  Guardian email delivery:{" "}
+                  {result.guardianEmailStatus === "sent"
+                    ? "a consent request email was accepted by the email provider."
+                    : result.guardianEmailStatus === "unconfigured"
+                      ? "the email provider is not configured, so no email was sent. A guardian must contact the studio directly to confirm consent."
+                      : "the consent email could not be sent. A guardian must contact the studio directly to confirm consent."}
+                  {" "}No parental consent has been verified yet — a registration checkbox is not verified consent.
+                </p>
+                <div className="row">
+                  <Link to="/support" className="btn btn-primary">Contact support</Link>
+                  <Link to="/" className="btn btn-secondary">Home</Link>
+                </div>
+              </>
+            ) : result ? (
               <>
                 <Alert tone="success">
-                  Account created. A verification email has been sent to {email} — please verify before using all
-                  account features. You can sign in now.
+                  Account created. A verification email has been sent to {email} — verify your email address before
+                  using protected account features. You can sign in now.
                 </Alert>
                 <div className="row">
                   <Link to="/login" className="btn btn-primary">Sign in</Link>
@@ -104,12 +147,33 @@ export default function SignupPage() {
                     label={<>I have read the <Link to="/privacy">Privacy Policy</Link>.</>}
                     description="Acknowledgement of how your data is handled. This is not blanket consent for optional processing."
                   />
-                  <Checkbox
-                    checked={ageConfirmed}
-                    onChange={setAgeConfirmed}
-                    label="I confirm I meet the age eligibility requirement to use this service."
-                    description="If you are under the digital-consent age in your region, a parent or guardian must review and approve your registration where required by law."
-                  />
+                  <Field label="Age band" required>
+                    <Select value={ageBand} onChange={(e) => setAgeBand(e.target.value as AgeBand)}>
+                      <option value="16-plus">I am 16 years old or older.</option>
+                      <option value="under-16">I am under 16 years old.</option>
+                    </Select>
+                  </Field>
+                  {ageBand === "under-16" ? (
+                    <Alert tone="warning">
+                      Under-16 registrations require a parent or guardian to consent before the account can be used.
+                      The account is created but stays disabled until guardian consent is confirmed by the studio.
+                      Marketing consent is not available for under-16 accounts.
+                    </Alert>
+                  ) : null}
+                  {ageBand === "under-16" ? (
+                    <>
+                      <Field label="Parent or guardian full name" required>
+                        <TextInput value={guardianName} onChange={(e) => setGuardianName(e.target.value)} autoComplete="name" required maxLength={80} />
+                      </Field>
+                      <Field
+                        label="Parent or guardian email address"
+                        required
+                        hint="A consent request is sent here. The account stays pending until consent is confirmed."
+                      >
+                        <TextInput type="email" value={guardianEmail} onChange={(e) => setGuardianEmail(e.target.value)} autoComplete="email" required />
+                      </Field>
+                    </>
+                  ) : null}
                 </fieldset>
 
                 <fieldset style={{ border: "none", padding: 0, margin: "0.6rem 0 0" }}>
@@ -117,7 +181,12 @@ export default function SignupPage() {
                   <Checkbox
                     checked={marketingConsent}
                     onChange={setMarketingConsent}
-                    label="Send me occasional marketing and studio-update emails."
+                    disabled={ageBand === "under-16"}
+                    label={
+                      ageBand === "under-16"
+                        ? "Marketing emails are not available for under-16 accounts."
+                        : "Send me occasional marketing and studio-update emails."
+                    }
                     description="Fully optional. You can withdraw this consent at any time from the Privacy Centre. Leaving it unchecked does not affect your account."
                   />
                 </fieldset>
@@ -138,12 +207,13 @@ export default function SignupPage() {
               event type. Marketing consent is recorded separately from your Terms acceptance and can be withdrawn
               independently.
             </p>
-            <h2>Age eligibility</h2>
+            <h2>Age eligibility and guardian consent</h2>
             <p className="muted small">
               This service may be used by people under 18. The studio does not collect birth dates or identity
-              documents at registration. Where local law requires verified parental consent below a certain age, the
-              studio limits account activation until that flow is configured — this limitation is stated honestly
-              rather than claimed as verified.
+              documents at registration. If you select the under-16 age band, a parent or guardian must consent before
+              the account is activated: the account is created in a disabled "pending guardian consent" state and a
+              consent request is emailed to the guardian. A checkbox on this form is never treated as verified parental
+              consent, and consent is confirmed through the guardian — not the child's registration form.
             </p>
           </div>
         </div>

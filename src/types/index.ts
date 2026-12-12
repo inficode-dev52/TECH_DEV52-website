@@ -26,12 +26,12 @@ export interface UserProfile {
   displayName: string;
   email: string;
   createdAt: number | null;
-  accountStatus?: "active" | "suspended" | "deactivated";
+  accountStatus?: "active" | "suspended" | "deactivated" | "pending-guardian-consent";
 }
 
 export interface ConsentRecord {
-  category: "terms" | "privacy-policy" | "age-eligibility" | "marketing" | "cookie-preferences";
-  status: "granted" | "withdrawn" | "acknowledged";
+  category: "terms" | "privacy-policy" | "age-eligibility" | "marketing" | "cookie-preferences" | "guardian-consent";
+  status: "granted" | "withdrawn" | "acknowledged" | "pending";
   policyVersion: string;
   at: number | null;
   withdrawnAt?: number | null;

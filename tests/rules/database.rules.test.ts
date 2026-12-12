@@ -155,4 +155,95 @@ describe.runIf(emulatorAvailable)("Realtime Database security rules", () => {
     await assertFails(alice().ref("users/alice-uid").set({ displayName: "A", email: "a@b.co", role: "owner" }));
     await assertFails(alice().ref("adminAuditLogs/x").set({ actorUid: ALICE, action: "self-promote" }));
   });
+
+  it("allows a user to create their own ticket with status open", async () => {
+    await assertSucceeds(
+      alice()
+        .ref("tickets/t-create")
+        .set({
+          ticketId: "t-create",
+          uid: ALICE,
+          email: "alice@example.com",
+          category: "technical",
+          subject: "Login issue",
+          description: "I cannot sign in.",
+          priority: "low",
+          status: "open",
+          createdAt: 1,
+          updatedAt: 1
+        })
+    );
+  });
+
+  it("denies a user creating a ticket owned by another uid", async () => {
+    await assertFails(
+      bob()
+        .ref("tickets/t-forge")
+        .set({
+          ticketId: "t-forge",
+          uid: ALICE,
+          email: "alice@example.com",
+          category: "technical",
+          subject: "Spoofed ticket",
+          description: "Written by bob but owned by alice.",
+          priority: "low",
+          status: "open",
+          createdAt: 1,
+          updatedAt: 1
+        })
+    );
+  });
+
+  it("denies users changing ticket status or priority after creation, allows staff", async () => {
+    await testEnv.withSecurityRulesDisabled(async (env) => {
+      await env
+        .database()
+        .ref("tickets/t-status")
+        .set({ uid: ALICE, email: "alice@example.com", status: "open", priority: "low", subject: "S" });
+    });
+    await assertFails(alice().ref("tickets/t-status").update({ status: "closed" }));
+    await assertFails(alice().ref("tickets/t-status").update({ priority: "high" }));
+    await assertFails(alice().ref("tickets/t-status").update({ uid: BOB }));
+    await assertSucceeds(staff().ref("tickets/t-status").update({ status: "in-progress", priority: "high" }));
+  });
+
+  it("allows the ticket owner and staff to create messages, denies updates and other users", async () => {
+    await testEnv.withSecurityRulesDisabled(async (env) => {
+      await env.database().ref("tickets/t-msg").set({ uid: ALICE, status: "open", priority: "low" });
+    });
+    await assertSucceeds(
+      alice().ref("ticketMessages/t-msg/m1").set({ uid: ALICE, role: "user", body: "owner reply", at: 1 })
+    );
+    await assertFails(
+      bob()
+        .ref("ticketMessages/t-msg/m2")
+        .set({ uid: BOB, role: "user", body: "intruder reply", at: 1 })
+    );
+    await assertSucceeds(staff().ref("ticketMessages/t-msg/m3").set({ uid: "staff-uid", role: "admin", body: "staff reply", at: 1 }));
+    await assertFails(alice().ref("ticketMessages/t-msg/m1").update({ body: "edited" }));
+    await assertFails(alice().ref("ticketMessages/t-msg/m1").remove());
+  });
+
+  it("denies all client writes to session records", async () => {
+    await assertFails(
+      alice()
+        .ref("sessions/alice-uid/s1")
+        .set({ sessionId: "s1", device: "Chrome", ip: "1.2.3.4", createdAt: 1, lastSeen: 1 })
+    );
+    await assertFails(alice().ref("sessions/alice-uid/s1").update({ lastSeen: 2 }));
+    await assertFails(alice().ref("sessions/alice-uid/s1").remove());
+  });
+
+  it("denies client writes to adminAuditLogs and setupState, allows admin to read setupState", async () => {
+    await testEnv.withSecurityRulesDisabled(async (env) => {
+      await env.database().ref("setupState/owner").set({ email: "owner@example.com", provisionedAt: 1 });
+    });
+    await assertFails(alice().ref("adminAuditLogs/forged").set({ actorUid: ALICE, action: "user.role" }));
+    await assertFails(staff().ref("adminAuditLogs/forged").set({ actorUid: "staff-uid", action: "user.role" }));
+    await assertFails(alice().ref("setupState/owner").set({ email: "attacker@example.com" }));
+    await assertFails(alice().ref("setupState/owner").remove());
+    await assertFails(staff().ref("setupState/owner").set({ email: "staff@example.com" }));
+    await assertSucceeds(staff().ref("setupState/owner").get());
+    await assertFails(alice().ref("setupState/owner").get());
+  });
 });

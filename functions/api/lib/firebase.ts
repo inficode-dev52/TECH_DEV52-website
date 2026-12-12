@@ -1,4 +1,5 @@
 import { SignJWT, createRemoteJWKSet, importPKCS8, jwtVerify } from "jose";
+import { parseCustomAttributes, type AccountClaims } from "./claims";
 import type { Env } from "../../env";
 
 const JWKS = createRemoteJWKSet(
@@ -8,6 +9,7 @@ const JWKS = createRemoteJWKSet(
 export interface VerifiedToken {
   uid: string;
   email?: string;
+  emailVerified: boolean;
   role?: string;
   admin: boolean;
 }
@@ -22,6 +24,7 @@ export async function verifyIdToken(token: string, env: Env): Promise<VerifiedTo
     return {
       uid: payload.sub,
       email: typeof payload.email === "string" ? payload.email : undefined,
+      emailVerified: payload.email_verified === true,
       role: typeof payload.role === "string" ? payload.role : undefined,
       admin: payload.admin === true
     };
@@ -100,6 +103,16 @@ function dbUrl(env: Env, path: string): string {
   return `${base}/${path}.json`;
 }
 
+const PUSH_ID_CHARS = "-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz";
+
+export function pushId(): string {
+  const chars = new Uint8Array(20);
+  crypto.getRandomValues(chars);
+  let id = "";
+  for (let i = 19; i >= 0; i--) id += PUSH_ID_CHARS[chars[i] & 63];
+  return id;
+}
+
 export async function rdbGet(env: Env, path: string): Promise<unknown> {
   const accessToken = await getAccessToken(env, "https://www.googleapis.com/auth/firebase.database https://www.googleapis.com/auth/userinfo.email");
   const response = await fetch(`${dbUrl(env, path)}?access_token=${encodeURIComponent(accessToken)}`);
@@ -136,6 +149,58 @@ export async function rdbDelete(env: Env, path: string): Promise<void> {
   if (!response.ok) throw new Error(`rdb delete failed: ${response.status}`);
 }
 
+export async function rdbGetWithEtag(env: Env, path: string): Promise<{ value: unknown; etag: string | null }> {
+  const accessToken = await getAccessToken(env, "https://www.googleapis.com/auth/firebase.database https://www.googleapis.com/auth/userinfo.email");
+  const response = await fetch(`${dbUrl(env, path)}?access_token=${encodeURIComponent(accessToken)}`, {
+    headers: { "X-Firebase-ETag": "true" }
+  });
+  if (!response.ok) throw new Error(`rdb get failed: ${response.status}`);
+  const etag = response.headers.get("ETag");
+  const text = await response.text();
+  return { value: text === "null" ? null : JSON.parse(text), etag };
+}
+
+export async function rdbSetIfMatch(
+  env: Env,
+  path: string,
+  value: unknown,
+  etag: string | null
+): Promise<{ written: boolean; conflict: boolean }> {
+  const accessToken = await getAccessToken(env, "https://www.googleapis.com/auth/firebase.database https://www.googleapis.com/auth/userinfo.email");
+  const headers: Record<string, string> = {
+    "content-type": "application/json",
+    "X-Firebase-ETag": "true"
+  };
+  if (etag) headers["if-match"] = etag;
+  const response = await fetch(`${dbUrl(env, path)}?access_token=${encodeURIComponent(accessToken)}`, {
+    method: "PUT",
+    headers,
+    body: JSON.stringify(value)
+  });
+  if (response.status === 412) return { written: false, conflict: true };
+  if (!response.ok) throw new Error(`rdb conditional set failed: ${response.status}`);
+  return { written: true, conflict: false };
+}
+
+export async function writeAuditEntry(
+  env: Env,
+  entry: { actorUid: string; actorEmail: string; action: string; target?: string; detail?: string }
+): Promise<boolean> {
+  try {
+    await rdbSet(env, `adminAuditLogs/${pushId()}`, {
+      actorUid: entry.actorUid.slice(0, 64),
+      actorEmail: entry.actorEmail.slice(0, 200),
+      action: entry.action.slice(0, 80),
+      ...(entry.target ? { target: entry.target.slice(0, 64) } : {}),
+      ...(entry.detail ? { detail: entry.detail.slice(0, 500) } : {}),
+      at: Date.now()
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export interface AccountUpdate {
   localId: string;
   customAttributes?: Record<string, unknown> | null;
@@ -163,7 +228,7 @@ export async function updateAccount(env: Env, update: AccountUpdate): Promise<bo
   return response.ok;
 }
 
-export async function lookupAccountByEmail(env: Env, email: string): Promise<{ localId: string } | null> {
+export async function lookupAccountByEmail(env: Env, email: string): Promise<{ localId: string; emailVerified: boolean } | null> {
   const accessToken = await getAccessToken(env, "https://www.googleapis.com/auth/identitytoolkit");
   const response = await fetch(
     `https://identitytoolkit.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/accounts:lookup`,
@@ -174,8 +239,34 @@ export async function lookupAccountByEmail(env: Env, email: string): Promise<{ l
     }
   );
   if (!response.ok) return null;
-  const data = (await response.json()) as { users?: { localId: string }[] };
-  return data.users?.[0]?.localId ? { localId: data.users[0].localId } : null;
+  const data = (await response.json()) as { users?: { localId: string; emailVerified?: boolean }[] };
+  const user = data.users?.[0];
+  return user?.localId ? { localId: user.localId, emailVerified: user.emailVerified === true } : null;
+}
+
+export async function lookupAccountByUid(
+  env: Env,
+  uid: string
+): Promise<{ localId: string; email?: string; emailVerified: boolean; claims: AccountClaims } | null> {
+  const accessToken = await getAccessToken(env, "https://www.googleapis.com/auth/identitytoolkit");
+  const response = await fetch(
+    `https://identitytoolkit.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/accounts:lookup`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${accessToken}` },
+      body: JSON.stringify({ localId: [uid] })
+    }
+  );
+  if (!response.ok) return null;
+  const data = (await response.json()) as { users?: { localId: string; email?: string; emailVerified?: boolean; customAttributes?: string }[] };
+  const user = data.users?.[0];
+  if (!user?.localId) return null;
+  return {
+    localId: user.localId,
+    email: user.email,
+    emailVerified: user.emailVerified === true,
+    claims: parseCustomAttributes(user.customAttributes)
+  };
 }
 
 export function describeDevice(userAgentHeader: string): string {

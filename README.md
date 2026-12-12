@@ -123,11 +123,13 @@ Public signup never grants admin access; roles exist only as signed custom claim
 
 ### What the Functions do
 
-- `POST /api/lockout/status` / `failure` / `reset` — backend-enforced lockout: 5 consecutive failures per account+IP → 3-hour lock, stored server-side (survives refresh and restart). IP comes only from `CF-Connecting-IP`.
-- `POST /api/auth/event` — verifies the Firebase ID token, records security events and session records with server timestamps and trusted IP; resets failure counters on successful login; rejects suspended accounts.
-- `POST /api/email/*` — transactional email via Resend. If the provider is not configured the API returns **501 with a clear message** — delivery is never simulated.
-- `POST /api/admin/setup` — owner provisioning guarded by `SETUP_SECRET` (timing-safe comparison).
-- `POST /api/admin/role` / `suspend` — verified-caller-only claim management and account suspension (disable + refresh-token revocation + status write).
+- `POST /api/lockout/status` / `failure` — backend-enforced lockout: 5 consecutive failures per account+IP → 3-hour lock, stored server-side (survives refresh and restart). IP comes only from `CF-Connecting-IP`. Both endpoints are rate-limited. There is **no public reset endpoint** — counters are cleared only by the backend after a verified login, and direct sign-in attempts against a locked account are rejected by `/api/auth/event` (`account-locked`).
+- `POST /api/auth/event` — verifies the Firebase ID token, records security events and session records with server timestamps and trusted IP; enforces email verification (signup/verification/password-reset allowed unverified); rejects suspended and pending-guardian-consent accounts; resets failure counters on successful login only.
+- `POST /api/auth/sessions/revoke` / `revoke-others` — trusted session revocation. `revoke` removes one own record (honest semantics: record removal ≠ session termination); `revoke-others` performs a genuine account-wide `revokeRefreshTokens` plus record cleanup.
+- `POST /api/email/*` — transactional email via Resend, including the guardian-consent request for under-16 registrations. If the provider is not configured the API returns **501 with a clear message** — delivery is never simulated.
+- `POST /api/admin/setup` — one-time owner provisioning: `SETUP_SECRET` (timing-safe), rate-limited, requires a verified email, atomic `setupState/owner` slot (409 when taken), audited success and denials.
+- `POST /api/admin/audit` — staff-only backend audit writes; the actor identity comes from the verified token, never the request body.
+- `POST /api/admin/role` / `suspend` — verified-caller-only claim management (preserving suspension state and existing roles) and account suspension (disable + refresh-token revocation + status write); both audited via the backend.
 
 See `functions/README.md` for details.
 

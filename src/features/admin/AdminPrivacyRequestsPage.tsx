@@ -1,12 +1,10 @@
 import { useEffect, useState } from "react";
 import { getPrivacyRequests, setPrivacyRequestStatus, writeAuditLog } from "../../services/admin";
-import { useAuth } from "../../hooks/useAuth";
 import type { PrivacyRequestRecord } from "../../types";
 import { Alert, EmptyState, Select, SkeletonCard } from "../../components/ui";
 import { formatTimestamp } from "../../lib/format";
 
 export default function AdminPrivacyRequestsPage() {
-  const { user } = useAuth();
   const [requests, setRequests] = useState<(PrivacyRequestRecord & { id: string })[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
@@ -26,15 +24,7 @@ export default function AdminPrivacyRequestsPage() {
 
   async function updateStatus(id: string, status: PrivacyRequestRecord["status"]) {
     await setPrivacyRequestStatus(id, status);
-    if (user) {
-      await writeAuditLog({
-        actorUid: user.uid,
-        actorEmail: user.email ?? "",
-        action: "privacyRequest.status",
-        target: id,
-        detail: status
-      });
-    }
+    await writeAuditLog("privacyRequest.status", id, status);
     load();
   }
 

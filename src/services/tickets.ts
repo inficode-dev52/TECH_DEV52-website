@@ -143,11 +143,11 @@ export async function replyToTicket(
     at: serverTimestamp(),
     ...(attachmentName ? { attachmentName: sanitizeText(attachmentName, 200) } : {})
   });
-  await update(ref(db, `tickets/${ticketId}`), {
-    updatedAt: serverTimestamp(),
-    ...(role === "admin" ? { status: "waiting-user" } : { status: "open" })
-  });
   if (role === "admin") {
+    await update(ref(db, `tickets/${ticketId}`), {
+      updatedAt: serverTimestamp(),
+      status: "waiting-user"
+    });
     const token = await currentUserToken();
     if (token) await callApi("/email/ticket-reply", { ticketId }, { token }).catch(() => undefined);
   }

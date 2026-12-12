@@ -1,8 +1,14 @@
-import { get, ref, remove, update, serverTimestamp } from "firebase/database";
+import { get, ref } from "firebase/database";
 import { getFirebaseDatabase } from "../lib/firebase";
 import { currentUserToken, currentSessionId } from "./auth";
 import { callApi } from "../lib/api";
 import type { SecurityEvent, SessionRecord } from "../types";
+
+export interface RevokeResult {
+  revoked: boolean;
+  removedRecords?: number;
+  semantics: string;
+}
 
 export async function reportBackendEvent(type: string, detail?: string): Promise<void> {
   const token = await currentUserToken();
@@ -27,21 +33,28 @@ export async function getSessions(uid: string): Promise<(SessionRecord & { id: s
     .sort((a, b) => (b.lastSeen ?? b.createdAt ?? 0) - (a.lastSeen ?? a.createdAt ?? 0));
 }
 
-export async function endSession(uid: string, sessionId: string): Promise<void> {
-  await remove(ref(getFirebaseDatabase(), `sessions/${uid}/${sessionId}`));
+export async function endSession(uid: string, sessionId: string): Promise<RevokeResult> {
+  void uid;
+  const token = await currentUserToken();
+  if (!token) {
+    return { revoked: false, semantics: "You must be signed in to revoke a session record." };
+  }
+  const result = await callApi<RevokeResult>("/auth/sessions/revoke", { sessionId }, { token });
+  if (!result.ok) {
+    return { revoked: false, semantics: result.message };
+  }
+  return result.data;
 }
 
-export async function endOtherSessions(uid: string, keepSessionId: string): Promise<number> {
-  const sessions = await getSessions(uid);
-  const others = sessions.filter((s) => s.id !== keepSessionId);
-  await Promise.all(others.map((s) => endSession(uid, s.id)));
-  return others.length;
-}
-
-export async function touchSession(uid: string): Promise<void> {
-  const sessionId = currentSessionId();
-  await update(ref(getFirebaseDatabase(), `sessions/${uid}/${sessionId}`), {
-    sessionId,
-    lastSeen: serverTimestamp()
-  }).catch(() => undefined);
+export async function endOtherSessions(uid: string, keepSessionId: string): Promise<RevokeResult> {
+  void uid;
+  const token = await currentUserToken();
+  if (!token) {
+    return { revoked: false, semantics: "You must be signed in to revoke sessions." };
+  }
+  const result = await callApi<RevokeResult>("/auth/sessions/revoke-others", { keepSessionId }, { token });
+  if (!result.ok) {
+    return { revoked: false, semantics: result.message };
+  }
+  return result.data;
 }

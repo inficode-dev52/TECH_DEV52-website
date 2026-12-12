@@ -76,12 +76,7 @@ export default function AdminContentPage() {
         socialLinks: links
       };
       await set(ref(getFirebaseDatabase(), "siteSettings/public"), payload);
-      await writeAuditLog({
-        actorUid: user.uid,
-        actorEmail: user.email ?? "",
-        action: "siteSettings.update",
-        target: "public"
-      });
+      await writeAuditLog("siteSettings.update", "public");
       setNotice("Site content saved. Public pages read these values on their next load.");
     } catch {
       setError("Save failed. Only owner/administrator/content roles may write site settings.");

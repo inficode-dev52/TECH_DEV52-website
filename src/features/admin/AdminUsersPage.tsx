@@ -71,13 +71,7 @@ export default function AdminUsersPage() {
     const result = await setUserRole(uid, role as UserRole | "none");
     setBusy(false);
     if (result.ok) {
-      await writeAuditLog({
-        actorUid: user.uid,
-        actorEmail: user.email ?? "",
-        action: "user.role",
-        target: uid,
-        detail: role
-      });
+      await writeAuditLog("user.role", uid, role);
       setActionMsg(`Role request sent for ${uid}. The backend sets the custom claim; the user must re-authenticate to receive it.`);
     } else {
       setActionMsg(result.message ?? "Role change failed.");
@@ -92,12 +86,7 @@ export default function AdminUsersPage() {
     const result = await suspendUser(u.uid, suspended);
     setBusy(false);
     if (result.ok) {
-      await writeAuditLog({
-        actorUid: user.uid,
-        actorEmail: user.email ?? "",
-        action: suspended ? "user.suspend" : "user.unsuspend",
-        target: u.uid
-      });
+      await writeAuditLog(suspended ? "user.suspend" : "user.unsuspend", u.uid);
       setActionMsg(suspended ? "User suspended and sessions revoked server-side." : "User reactivated.");
       load();
     } else {

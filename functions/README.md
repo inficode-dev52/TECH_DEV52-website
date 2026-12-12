@@ -8,16 +8,19 @@ Cloudflare serves every file under `functions/` at the same path on the site (e.
 
 | Endpoint | Auth | Purpose |
 | --- | --- | --- |
-| `POST /api/lockout/status` | none (email + IP) | Returns `{locked, until, attemptsRemaining}` for account+IP. |
-| `POST /api/lockout/failure` | none (email + IP) | Records a failed attempt; locks for 3 h after 5 consecutive failures. |
-| `POST /api/lockout/reset` | none | Clears counters for an account (called after verified success). |
-| `POST /api/auth/event` | Firebase ID token | Records security events + session records (server timestamp, `CF-Connecting-IP`), resets counters on login, rejects suspended accounts. |
+| `POST /api/lockout/status` | none (email + IP) | Rate-limited (30/5 min/IP). Returns `{locked, until, attemptsRemaining}` for account+IP. |
+| `POST /api/lockout/failure` | none (email + IP) | Rate-limited (20/5 min/IP). Records a failed attempt; locks for 3 h after 5 consecutive failures. |
+| `POST /api/auth/event` | Firebase ID token | Rate-limited (60/5 min/uid+IP). Records security events + session records (server timestamp, `CF-Connecting-IP`), resets counters only after a verified login, enforces email verification, rejects suspended and pending-guardian-consent accounts, and blocks logins for locked accounts (`403 account-locked`). |
+| `POST /api/auth/sessions/revoke` | Firebase ID token | Removes one of the caller's own trusted session records. Returns honest `semantics`: removing a record does not terminate Firebase authentication on that device. |
+| `POST /api/auth/sessions/revoke-others` | Firebase ID token | Performs a genuine account-wide `revokeRefreshTokens` against the Firebase identity service and removes the caller's other session records. Every device is signed out within one hour. |
 | `POST /api/email/ticket-confirmation` | ID token (ticket owner) | Ticket confirmation email. |
 | `POST /api/email/ticket-reply` | staff claim | Reply notification to the ticket owner. |
+| `POST /api/email/guardian-consent` | Firebase ID token (verified) | Records a guardian-consent request for `pending-guardian-consent` accounts and emails the guardian. Returns 501 `email-not-configured` when no provider is set. |
 | `POST /api/email/test` | owner/administrator | Delivery self-test. |
-| `POST /api/admin/setup` | `SETUP_SECRET` | Grants `{admin: true, role: "owner"}` to an existing account. |
-| `POST /api/admin/role` | owner/administrator | Sets or clears role custom claims; revokes refresh tokens. |
-| `POST /api/admin/suspend` | owner/administrator | Disables the account, revokes refresh tokens, updates status in RTDB. |
+| `POST /api/admin/setup` | `SETUP_SECRET` | One-time owner provisioning. Rate-limited (5/h per IP and per email), requires a verified email, claims an atomic slot via an ETag conditional PUT on `setupState/owner` (409 when already provisioned), and audits both success and denied attempts. |
+| `POST /api/admin/audit` | staff claim | Rate-limited (30/min/uid). Writes audit entries with the actor taken from the verified token, never from the request body. |
+| `POST /api/admin/role` | owner/administrator | Sets or clears role custom claims (preserving suspension state); self-demotion guard; revokes refresh tokens; audits via the backend. |
+| `POST /api/admin/suspend` | owner/administrator | Disables the account, revokes refresh tokens, updates status in RTDB. Existing role claims are preserved on suspend/reactivate; only the owner can reactivate. Audited via the backend. |
 
 All ID tokens are verified with `jose` against Google's `securetoken` JWKS (issuer `https://securetoken.google.com/<projectId>`, audience `<projectId>`). Client-supplied role, UID, email and IP fields are never trusted; IP addresses come only from the `CF-Connecting-IP` header provided by Cloudflare.
 
@@ -56,6 +59,13 @@ npx tsc -p functions   # strict typecheck (jose + @cloudflare/workers-types are 
 ## Behaviour guarantees
 
 - No endpoint accepts arbitrary database paths — every write path is derived from verified identity or constants.
+- The former public `POST /api/lockout/reset` endpoint (including the `allIps` capability) was **removed**: lockout counters can only be cleared by the backend after a verified login, so an attacker cannot unlock an account or reset another account's counters.
 - Lockout state is keyed by `sha256(email)` + `sha256(IP)`; raw emails and IPs are not stored in `loginProtection`.
 - Security events never contain passwords, OTPs, tokens or session cookies.
+- Session records (`sessions/{uid}/{sessionId}`) are written only by the backend; client writes are denied by database rules. Removing a session record removes the trusted activity record only — it does **not** terminate Firebase authentication on that device. Genuine termination requires the `revoke-others` endpoint (account-wide `revokeRefreshTokens`).
+- Audit entries (`adminAuditLogs`) are written only by the backend with the actor identity taken from the verified ID token; client writes are denied by database rules.
 - Failure responses distinguish "not configured" (501) from "failed" (5xx) — the UI never shows a fake success message.
+
+## Rate limiting
+
+Limits are enforced by an in-memory sliding-window limiter, which is **per Cloudflare isolate** — a hard global cap is recommended as a Cloudflare WAF rate-limiting rule on `/api/*` in addition to these in-code limits.

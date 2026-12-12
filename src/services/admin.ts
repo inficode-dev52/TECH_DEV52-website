@@ -5,21 +5,14 @@ import type { AuditLogRecord, PrivacyRequestRecord, UserRole } from "../types";
 import { currentUserToken } from "./auth";
 import { callApi } from "../lib/api";
 
-export async function writeAuditLog(entry: {
-  actorUid: string;
-  actorEmail: string;
-  action: string;
-  target?: string;
-  detail?: string;
-}): Promise<void> {
-  const db = getFirebaseDatabase();
-  const node = push(ref(db, "adminAuditLogs"));
-  const record: AuditLogRecord = {
-    ...entry,
-    detail: entry.detail ? entry.detail.slice(0, 500) : undefined,
-    at: serverTimestamp() as unknown as number
-  };
-  await set(node, record);
+export async function writeAuditLog(action: string, target?: string, detail?: string): Promise<void> {
+  const token = await currentUserToken();
+  if (!token) return;
+  await callApi(
+    "/admin/audit",
+    { action, target, detail: detail ? detail.slice(0, 500) : undefined },
+    { token }
+  ).catch(() => undefined);
 }
 
 export async function getAuditLogs(): Promise<(AuditLogRecord & { id: string })[]> {
