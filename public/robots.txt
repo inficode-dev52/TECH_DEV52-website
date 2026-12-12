@@ -1,0 +1,7 @@
+User-agent: *
+Allow: /
+Disallow: /admin
+Disallow: /dashboard
+Disallow: /client
+
+Sitemap: https://techdev52.com/sitemap.xml

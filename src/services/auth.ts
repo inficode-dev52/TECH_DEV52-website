@@ -1,0 +1,236 @@
+import {
+  createUserWithEmailAndPassword,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signOut,
+  updatePassword,
+  updateProfile,
+  getIdTokenResult,
+  onAuthStateChanged,
+  type User
+} from "firebase/auth";
+import { ref, get, set, update, remove } from "firebase/database";
+import { getFirebaseAuth, getFirebaseDatabase } from "../lib/firebase";
+import { callApi } from "../lib/api";
+import { CURRENT_TERMS_VERSION, CURRENT_PRIVACY_VERSION } from "../lib/config";
+import type { AdminClaims, UserRole } from "../types";
+import { recordConsent } from "./consent";
+import { describeDevice } from "../lib/format";
+
+export interface RegisterInput {
+  fullName: string;
+  email: string;
+  password: string;
+  acceptedTerms: boolean;
+  acknowledgedPrivacy: boolean;
+  ageConfirmed: boolean;
+  marketingConsent: boolean;
+}
+
+export function mapAuthError(code: string): string {
+  switch (code) {
+    case "auth/email-already-in-use":
+      return "An account with this email already exists. Try signing in or reset your password.";
+    case "auth/invalid-email":
+      return "Please enter a valid email address.";
+    case "auth/weak-password":
+      return "This password is too weak. Use at least 10 characters with letters and numbers.";
+    case "auth/user-not-found":
+    case "auth/wrong-password":
+    case "auth/invalid-credential":
+      return "Incorrect email or password.";
+    case "auth/too-many-requests":
+      return "Too many attempts. Please wait before trying again. Access to this account may be temporarily locked.";
+    case "auth/network-request-failed":
+      return "Network error. Check your connection and try again.";
+    case "auth/user-disabled":
+      return "This account has been disabled. Contact support for assistance.";
+    case "auth/requires-recent-login":
+      return "Please sign in again before performing this action.";
+    default:
+      return "Authentication failed. Please try again, or contact support if the problem continues.";
+  }
+}
+
+export async function currentUserToken(): Promise<string | null> {
+  const user = getFirebaseAuth().currentUser;
+  if (!user) return null;
+  return user.getIdToken();
+}
+
+export async function getRoleClaims(): Promise<AdminClaims> {
+  const user = getFirebaseAuth().currentUser;
+  if (!user) return {};
+  const result = await getIdTokenResult(user);
+  return {
+    admin: Boolean(result.claims.admin),
+    role: (result.claims.role as UserRole | undefined) ?? undefined
+  };
+}
+
+export async function register(input: RegisterInput): Promise<User> {
+  const auth = getFirebaseAuth();
+  const credential = await createUserWithEmailAndPassword(auth, input.email.trim(), input.password);
+  const user = credential.user;
+  await updateProfile(user, { displayName: input.fullName.trim() });
+  const db = getFirebaseDatabase();
+  await set(ref(db, `users/${user.uid}`), {
+    displayName: input.fullName.trim(),
+    email: input.email.trim().toLowerCase(),
+    createdAt: Date.now(),
+    accountStatus: "active"
+  });
+  await recordConsent(user.uid, { category: "terms", status: "acknowledged", policyVersion: CURRENT_TERMS_VERSION });
+  await recordConsent(user.uid, {
+    category: "privacy-policy",
+    status: "acknowledged",
+    policyVersion: CURRENT_PRIVACY_VERSION
+  });
+  await recordConsent(user.uid, { category: "age-eligibility", status: "acknowledged", policyVersion: CURRENT_TERMS_VERSION });
+  await recordConsent(user.uid, {
+    category: "marketing",
+    status: input.marketingConsent ? "granted" : "withdrawn",
+    policyVersion: CURRENT_PRIVACY_VERSION
+  });
+  await sendEmailVerification(user).catch(() => undefined);
+  const token = await user.getIdToken();
+  await callApi("/auth/event", { type: "signup" }, { token });
+  return user;
+}
+
+export interface LockoutStatus {
+  locked: boolean;
+  until: number | null;
+  attemptsRemaining: number | null;
+  source: "unavailable" | "backend";
+}
+
+export async function checkLockout(email: string): Promise<LockoutStatus> {
+  const result = await callApi<{ locked: boolean; until: number | null; attemptsRemaining: number | null }>(
+    "/lockout/status",
+    { email }
+  );
+  if (!result.ok) {
+    return { locked: false, until: null, attemptsRemaining: null, source: "unavailable" };
+  }
+  return { ...result.data, source: "backend" };
+}
+
+export async function reportLoginFailure(email: string): Promise<LockoutStatus> {
+  const result = await callApi<{ locked: boolean; until: number | null; attemptsRemaining: number | null }>(
+    "/lockout/failure",
+    { email }
+  );
+  if (!result.ok) return { locked: false, until: null, attemptsRemaining: null, source: "unavailable" };
+  return { ...result.data, source: "backend" };
+}
+
+export interface LoginOutcome {
+  ok: boolean;
+  user?: User;
+  message?: string;
+  locked?: boolean;
+  lockedUntil?: number | null;
+  emailVerified?: boolean;
+}
+
+export async function login(email: string, password: string): Promise<LoginOutcome> {
+  const lock = await checkLockout(email);
+  if (lock.locked && lock.until) {
+    return {
+      ok: false,
+      locked: true,
+      lockedUntil: lock.until,
+      message: "This account is temporarily locked after repeated failed sign-in attempts."
+    };
+  }
+  const auth = getFirebaseAuth();
+  try {
+    const credential = await signInWithEmailAndPassword(auth, email.trim(), password);
+    const token = await credential.user.getIdToken();
+    await callApi("/auth/event", { type: "login", sessionId: currentSessionId() }, { token });
+    return { ok: true, user: credential.user, emailVerified: credential.user.emailVerified };
+  } catch (error) {
+    const code = (error as { code?: string }).code ?? "unknown";
+    if (code === "auth/user-not-found" || code === "auth/wrong-password" || code === "auth/invalid-credential") {
+      const after = await reportLoginFailure(email);
+      return {
+        ok: false,
+        message: mapAuthError(code),
+        locked: after.locked,
+        lockedUntil: after.until
+      };
+    }
+    return { ok: false, message: mapAuthError(code) };
+  }
+}
+
+export async function logout(): Promise<void> {
+  const auth = getFirebaseAuth();
+  const user = auth.currentUser;
+  if (user) {
+    const token = await user.getIdToken().catch(() => null);
+    if (token) {
+      await callApi("/auth/event", { type: "logout", sessionId: currentSessionId() }, { token }).catch(() => undefined);
+    }
+    const db = getFirebaseDatabase();
+    await remove(ref(db, `sessions/${user.uid}/${currentSessionId()}`)).catch(() => undefined);
+  }
+  await signOut(auth);
+}
+
+export async function requestPasswordReset(email: string): Promise<void> {
+  await sendPasswordResetEmail(getFirebaseAuth(), email.trim());
+  await callApi("/lockout/reset", { email }).catch(() => undefined);
+}
+
+export async function resendVerificationEmail(): Promise<void> {
+  const user = getFirebaseAuth().currentUser;
+  if (!user) throw new Error("Not signed in");
+  await sendEmailVerification(user);
+}
+
+export async function changePassword(currentPassword: string, newPassword: string): Promise<void> {
+  const auth = getFirebaseAuth();
+  const user = auth.currentUser;
+  if (!user || !user.email) throw new Error("Not signed in");
+  await signInWithEmailAndPassword(auth, user.email, currentPassword);
+  await updatePassword(user, newPassword);
+  const token = await user.getIdToken();
+  await callApi("/auth/event", { type: "password-change" }, { token });
+}
+
+export async function updateProfileName(displayName: string): Promise<void> {
+  const auth = getFirebaseAuth();
+  const user = auth.currentUser;
+  if (!user) throw new Error("Not signed in");
+  await updateProfile(user, { displayName });
+  const db = getFirebaseDatabase();
+  await update(ref(db, `users/${user.uid}`), { displayName });
+}
+
+export async function getProfile(uid: string): Promise<{ displayName: string; email: string; createdAt: number | null; accountStatus?: string } | null> {
+  const snapshot = await get(ref(getFirebaseDatabase(), `users/${uid}`));
+  if (!snapshot.exists()) return null;
+  return snapshot.val();
+}
+
+export function onAuth(cb: (user: User | null) => void): () => void {
+  return onAuthStateChanged(getFirebaseAuth(), cb);
+}
+
+const SESSION_ID_STORAGE_KEY = "td52_session_id";
+
+export function currentSessionId(): string {
+  let id = sessionStorage.getItem(SESSION_ID_STORAGE_KEY);
+  if (!id) {
+    id = crypto.randomUUID();
+    sessionStorage.setItem(SESSION_ID_STORAGE_KEY, id);
+  }
+  return id;
+}
+
+export function currentDeviceDescription(): string {
+  return describeDevice(navigator.userAgent);
+}
