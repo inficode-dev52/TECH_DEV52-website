@@ -3,7 +3,6 @@ import { useAuth } from "../../hooks/useAuth";
 import { fetchOnce } from "../../services/database";
 import { ref, set } from "firebase/database";
 import { getFirebaseDatabase } from "../../lib/firebase";
-import { writeAuditLog } from "../../services/admin";
 import { Alert, Button, Card, Field, SkeletonCard, TextArea, TextInput } from "../../components/ui";
 import { slugify } from "../../lib/slug";
 
@@ -76,7 +75,6 @@ export default function AdminContentPage() {
         socialLinks: links
       };
       await set(ref(getFirebaseDatabase(), "siteSettings/public"), payload);
-      await writeAuditLog("siteSettings.update", "public");
       setNotice("Site content saved. Public pages read these values on their next load.");
     } catch {
       setError("Save failed. Only owner/administrator/content roles may write site settings.");

@@ -66,8 +66,10 @@ export default function LoginPage({ redirectTo, embedded }: { redirectTo?: strin
         {isLocked && lockedUntil ? (
           <Alert tone="warning">
             This account is locked after repeated failed sign-in attempts. Try again in{" "}
-            <strong>{formatCountdown(lockedUntil - now)}</strong>. The lockout is enforced server-side and survives
-            page refreshes and browser restarts.
+            <strong>{formatCountdown(lockedUntil - now)}</strong>. The lockout is enforced on the trusted backend and
+            survives page refreshes and browser restarts: it gates access to this website's account features and
+            direct sign-in attempts are re-checked there. It cannot block requests made directly to Firebase's
+            authentication service — Firebase applies its own rate-limiting protections for that.
           </Alert>
         ) : null}
         <Field label="Email" required>

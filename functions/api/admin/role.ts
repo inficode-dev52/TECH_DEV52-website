@@ -1,5 +1,6 @@
 import { errorJson, json, readJson, str } from "../lib/http";
 import { isOwnerOrAdmin, lookupAccountByUid, requireUser, updateAccount, writeAuditEntry } from "../lib/firebase";
+import { canAssignRole, type AssignableRole } from "../lib/roles";
 import type { Env } from "../../env";
 
 const ROLES = new Set(["owner", "administrator", "support", "content", "none"]);
@@ -16,12 +17,19 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const role = str(body?.role, 20);
   if (!uid || !role || !ROLES.has(role)) return errorJson(400, "invalid-request", "uid and a valid role are required.");
 
-  if (caller.uid === uid && role !== "owner") {
-    return errorJson(400, "self-demotion-guard", "Use a second owner account before changing your own role.");
-  }
-
   const target = await lookupAccountByUid(env, uid);
   if (!target) return errorJson(404, "not-found", "Target account not found.");
+
+  const decision = canAssignRole({
+    callerRole: caller.role ?? null,
+    callerUid: caller.uid,
+    targetUid: uid,
+    targetCurrentRole: typeof target.claims.role === "string" ? target.claims.role : null,
+    newRole: role as AssignableRole
+  });
+  if (!decision.allowed) {
+    return errorJson(decision.code === "self-demotion-guard" ? 400 : 403, decision.code, decision.message);
+  }
 
   const claims = { ...target.claims };
   if (role === "none") {
@@ -40,7 +48,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     actorEmail: caller.email ?? "",
     action: "user.role",
     target: uid,
-    detail: `role set to ${role}`
+    detail: `role set to ${role} by caller role ${caller.role ?? "none"}`
   });
 
   return json({ set: true, role });

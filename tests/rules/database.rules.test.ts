@@ -234,6 +234,30 @@ describe.runIf(emulatorAvailable)("Realtime Database security rules", () => {
     await assertFails(alice().ref("sessions/alice-uid/s1").remove());
   });
 
+  it("denies suspended and pending-guardian-consent users access to their own protected data", async () => {
+    await testEnv.withSecurityRulesDisabled(async (env) => {
+      await env.database().ref("users/suspended-uid").set({ displayName: "S", email: "s@x.co", accountStatus: "suspended" });
+      await env.database().ref("users/pending-uid").set({ displayName: "P", email: "p@x.co", accountStatus: "pending-guardian-consent" });
+      await env.database().ref("sessions/suspended-uid/s1").set({ sessionId: "s1", createdAt: 1 });
+      await env.database().ref("securityEvents/suspended-uid/e1").set({ type: "login", at: 1 });
+      await env.database().ref("consents/suspended-uid/c1").set({ category: "terms", status: "acknowledged", policyVersion: "1", at: 1 });
+      await env.database().ref("tickets/t-owner-pending").set({ uid: "pending-uid", status: "open", priority: "low" });
+    });
+    const suspended = () => testEnv.authenticatedContext("suspended-uid").database();
+    const pending = () => testEnv.authenticatedContext("pending-uid").database();
+
+    await assertFails(suspended().ref("sessions/suspended-uid").get());
+    await assertFails(suspended().ref("securityEvents/suspended-uid").get());
+    await assertFails(suspended().ref("consents/suspended-uid").get());
+    await assertFails(suspended().ref("consents/suspended-uid/c2").set({ category: "terms", status: "acknowledged", policyVersion: "1" }));
+    await assertFails(suspended().ref("tickets/t-new-suspended").set({ uid: "suspended-uid", email: "s@x.co", status: "open", priority: "low", subject: "S" }));
+    await assertFails(pending().ref("tickets/t-new-pending").set({ uid: "pending-uid", email: "p@x.co", status: "open", priority: "low", subject: "S" }));
+    await assertFails(pending().ref("ticketMessages/t-owner-pending/m1").set({ uid: "pending-uid", role: "user", body: "hello", at: 1 }));
+
+    await assertSucceeds(staff().ref("users/suspended-uid").get());
+    await assertSucceeds(staff().ref("tickets/t-owner-pending").get());
+  });
+
   it("denies client writes to adminAuditLogs and setupState, allows admin to read setupState", async () => {
     await testEnv.withSecurityRulesDisabled(async (env) => {
       await env.database().ref("setupState/owner").set({ email: "owner@example.com", provisionedAt: 1 });

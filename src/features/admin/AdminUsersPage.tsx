@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useAuth } from "../../hooks/useAuth";
-import { getAccountSummaries, setUserRole, suspendUser, writeAuditLog } from "../../services/admin";
+import { getAccountSummaries, setUserRole, suspendUser } from "../../services/admin";
 import { getSecurityEvents, getSessions } from "../../services/security";
 import type { SecurityEvent, SessionRecord, UserRole } from "../../types";
 import { Alert, Badge, Button, EmptyState, Field, Modal, Select, SkeletonCard } from "../../components/ui";
@@ -71,7 +71,6 @@ export default function AdminUsersPage() {
     const result = await setUserRole(uid, role as UserRole | "none");
     setBusy(false);
     if (result.ok) {
-      await writeAuditLog("user.role", uid, role);
       setActionMsg(`Role request sent for ${uid}. The backend sets the custom claim; the user must re-authenticate to receive it.`);
     } else {
       setActionMsg(result.message ?? "Role change failed.");
@@ -86,7 +85,6 @@ export default function AdminUsersPage() {
     const result = await suspendUser(u.uid, suspended);
     setBusy(false);
     if (result.ok) {
-      await writeAuditLog(suspended ? "user.suspend" : "user.unsuspend", u.uid);
       setActionMsg(suspended ? "User suspended and sessions revoked server-side." : "User reactivated.");
       load();
     } else {

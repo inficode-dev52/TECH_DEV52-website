@@ -7,7 +7,7 @@ import {
   updateAccount,
   writeAuditEntry
 } from "../lib/firebase";
-import { checkRateLimit } from "../lib/rateLimit";
+import { enforceRateLimit } from "../lib/rateLimit";
 import type { Env } from "../../env";
 
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
@@ -16,7 +16,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   }
 
   const ip = clientIp(request);
-  const ipLimit = checkRateLimit(`setup:${ip}`, 5, 60 * 60 * 1000);
+  const ipLimit = await enforceRateLimit(env, `setup:${ip}`, 5, 60 * 60 * 1000);
   if (!ipLimit.allowed) {
     return errorJson(429, "rate-limited", `Too many attempts. Retry in ${ipLimit.retryAfterSeconds} seconds.`);
   }
@@ -26,7 +26,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const email = str(body?.email, 200)?.toLowerCase();
   if (!setupSecret || !email) return errorJson(400, "invalid-request", "setupSecret and email are required.");
 
-  const emailLimit = checkRateLimit(`setup-email:${email}`, 5, 60 * 60 * 1000);
+  const emailLimit = await enforceRateLimit(env, `setup-email:${email}`, 5, 60 * 60 * 1000);
   if (!emailLimit.allowed) {
     return errorJson(429, "rate-limited", `Too many attempts for this account. Retry in ${emailLimit.retryAfterSeconds} seconds.`);
   }

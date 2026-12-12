@@ -21,7 +21,7 @@ export default function SignupPage() {
   const [confirm, setConfirm] = useState("");
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [acknowledgedPrivacy, setAcknowledgedPrivacy] = useState(false);
-  const [ageBand, setAgeBand] = useState<AgeBand>("16-plus");
+  const [ageBand, setAgeBand] = useState<AgeBand>("18-plus");
   const [guardianName, setGuardianName] = useState("");
   const [guardianEmail, setGuardianEmail] = useState("");
   const [marketingConsent, setMarketingConsent] = useState(false);
@@ -41,8 +41,8 @@ export default function SignupPage() {
     if (password !== confirm) return setError("Passwords do not match.");
     if (!acceptedTerms) return setError("You must accept the Terms & Conditions to create an account.");
     if (!acknowledgedPrivacy) return setError("Please acknowledge the Privacy Policy to continue.");
-    if (ageBand === "under-16") {
-      if (!guardianName.trim()) return setError("A parent or guardian name is required for registration under 16.");
+    if (ageBand === "under-18") {
+      if (!guardianName.trim()) return setError("A parent or guardian name is required for registration under 18.");
       if (!isValidEmail(guardianEmail)) return setError("A valid parent or guardian email address is required.");
       if (guardianEmail.trim().toLowerCase() === email.trim().toLowerCase()) {
         return setError("The guardian email must belong to a parent or guardian, not the account holder.");
@@ -58,14 +58,14 @@ export default function SignupPage() {
         acceptedTerms,
         acknowledgedPrivacy,
         ageBand,
-        guardianName: ageBand === "under-16" ? guardianName.trim() : undefined,
-        guardianEmail: ageBand === "under-16" ? guardianEmail.trim() : undefined,
-        marketingConsent: ageBand === "under-16" ? false : marketingConsent
+        guardianName: ageBand === "under-18" ? guardianName.trim() : undefined,
+        guardianEmail: ageBand === "under-18" ? guardianEmail.trim() : undefined,
+        marketingConsent: ageBand === "under-18" ? false : marketingConsent
       });
       setResult(registration);
     } catch (err) {
       const code = (err as { code?: string }).code ?? "unknown";
-      setError(code === "guardian-required" ? "Guardian details are required for registration under 16." : mapAuthError(code));
+      setError(code === "guardian-required" ? "Guardian details are required for registration under 18." : mapAuthError(code));
     } finally {
       setBusy(false);
     }
@@ -88,9 +88,10 @@ export default function SignupPage() {
                   Account created, but it is waiting for guardian consent. It cannot be used to sign in yet.
                 </Alert>
                 <p className="small">
-                  A consent request was sent to the guardian email you provided. The account status is
-                  {" "}<strong>pending guardian consent</strong> and sign-in stays disabled until consent is confirmed
-                  and the studio activates the account.
+                  A consent request with a single-use confirmation link was sent to the guardian email you provided.
+                  The account status is{" "}<strong>pending guardian consent</strong> and sign-in stays disabled until
+                  the guardian confirms consent through that verified link (or through the studio's documented contact
+                  channel if email delivery is unavailable).
                 </p>
                 <p className="small muted">
                   Guardian email delivery:{" "}
@@ -149,18 +150,18 @@ export default function SignupPage() {
                   />
                   <Field label="Age band" required>
                     <Select value={ageBand} onChange={(e) => setAgeBand(e.target.value as AgeBand)}>
-                      <option value="16-plus">I am 16 years old or older.</option>
-                      <option value="under-16">I am under 16 years old.</option>
+                      <option value="18-plus">I am 18 years old or older.</option>
+                      <option value="under-18">I am under 18 years old.</option>
                     </Select>
                   </Field>
-                  {ageBand === "under-16" ? (
+                  {ageBand === "under-18" ? (
                     <Alert tone="warning">
-                      Under-16 registrations require a parent or guardian to consent before the account can be used.
+                      Under-18 registrations require a parent or guardian to consent through a verified single-use confirmation link before the account can be used.
                       The account is created but stays disabled until guardian consent is confirmed by the studio.
-                      Marketing consent is not available for under-16 accounts.
+                      Marketing consent is not available for under-18 accounts.
                     </Alert>
                   ) : null}
-                  {ageBand === "under-16" ? (
+                  {ageBand === "under-18" ? (
                     <>
                       <Field label="Parent or guardian full name" required>
                         <TextInput value={guardianName} onChange={(e) => setGuardianName(e.target.value)} autoComplete="name" required maxLength={80} />
@@ -181,10 +182,10 @@ export default function SignupPage() {
                   <Checkbox
                     checked={marketingConsent}
                     onChange={setMarketingConsent}
-                    disabled={ageBand === "under-16"}
+                    disabled={ageBand === "under-18"}
                     label={
-                      ageBand === "under-16"
-                        ? "Marketing emails are not available for under-16 accounts."
+                      ageBand === "under-18"
+                        ? "Marketing emails are not available for under-18 accounts."
                         : "Send me occasional marketing and studio-update emails."
                     }
                     description="Fully optional. You can withdraw this consent at any time from the Privacy Centre. Leaving it unchecked does not affect your account."
@@ -210,10 +211,11 @@ export default function SignupPage() {
             <h2>Age eligibility and guardian consent</h2>
             <p className="muted small">
               This service may be used by people under 18. The studio does not collect birth dates or identity
-              documents at registration. If you select the under-16 age band, a parent or guardian must consent before
+              documents at registration. If you select the under-18 age band, a parent or guardian must consent before
               the account is activated: the account is created in a disabled "pending guardian consent" state and a
-              consent request is emailed to the guardian. A checkbox on this form is never treated as verified parental
-              consent, and consent is confirmed through the guardian — not the child's registration form.
+              consent request with a single-use confirmation link is emailed to the guardian. A checkbox on this form is
+              never treated as verified parental consent — only the guardian's confirmed decision through the trusted
+              backend activates the account.
             </p>
           </div>
         </div>

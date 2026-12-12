@@ -18,7 +18,7 @@ import type { AdminClaims, UserRole } from "../types";
 import { recordConsent } from "./consent";
 import { describeDevice } from "../lib/format";
 
-export type AgeBand = "16-plus" | "under-16";
+export type AgeBand = "18-plus" | "under-18";
 
 export interface RegisterInput {
   fullName: string;
@@ -81,7 +81,7 @@ export async function getRoleClaims(): Promise<AdminClaims> {
 
 export async function register(input: RegisterInput): Promise<RegisterResult> {
   const auth = getFirebaseAuth();
-  const isMinor = input.ageBand === "under-16";
+  const isMinor = input.ageBand === "under-18";
   if (isMinor && (!input.guardianName || !input.guardianEmail)) {
     throw { code: "guardian-required" };
   }
@@ -199,6 +199,14 @@ export async function login(email: string, password: string): Promise<LoginOutco
         emailVerified: credential.user.emailVerified
       };
     }
+    if (!event.ok && (event.status === 429 || event.status === 0 || event.status >= 500)) {
+      await signOut(auth);
+      return {
+        ok: false,
+        message: "Sign-in could not be confirmed by the security backend, so you have been signed out. This is a temporary condition — try again in a few moments.",
+        emailVerified: credential.user.emailVerified
+      };
+    }
     return { ok: true, user: credential.user, emailVerified: credential.user.emailVerified };
   } catch (error) {
     const code = (error as { code?: string }).code ?? "unknown";
@@ -235,6 +243,19 @@ export async function requestPasswordReset(email: string): Promise<void> {
   if (token) {
     await callApi("/auth/event", { type: "password-reset-request", detail: "requested via forgot-password page" }, { token }).catch(() => undefined);
   }
+}
+
+export async function confirmGuardianConsent(
+  requestId: string,
+  token: string,
+  decision: "granted" | "refused"
+): Promise<{ ok: boolean; code?: string; message: string }> {
+  const result = await callApi<{ decision: string; recorded: boolean }>(
+    "/email/guardian-consent/confirm",
+    { requestId, token, decision }
+  );
+  if (!result.ok) return { ok: false, code: result.code, message: result.message };
+  return { ok: true, message: decision === "granted" ? "Consent recorded. The account is now active." : "Refusal recorded. The account stays disabled." };
 }
 
 export async function resendVerificationEmail(): Promise<void> {

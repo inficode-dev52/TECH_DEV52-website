@@ -1,5 +1,5 @@
 import { errorJson, json, readJson, str } from "../lib/http";
-import { isOwnerOrAdmin, lookupAccountByUid, requireUser, rdbPatch, updateAccount, writeAuditEntry } from "../lib/firebase";
+import { isOwnerOrAdmin, lookupAccountByUid, requireUser, rdbGet, rdbPatch, updateAccount, writeAuditEntry } from "../lib/firebase";
 import { applySuspension } from "../lib/claims";
 import type { Env } from "../../env";
 
@@ -20,6 +20,15 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
   const target = await lookupAccountByUid(env, uid);
   if (!target) return errorJson(404, "not-found", "Target account not found.");
+
+  const profile = (await rdbGet(env, `users/${uid}`)) as { accountStatus?: string } | null;
+  if (profile?.accountStatus === "pending-guardian-consent") {
+    return errorJson(
+      409,
+      "guardian-consent-required",
+      "This account is waiting for guardian consent. It can only be activated through the verified guardian consent flow, not through suspension management."
+    );
+  }
 
   const suspended = body.suspended as boolean;
   const nextClaims = applySuspension(target.claims, suspended);

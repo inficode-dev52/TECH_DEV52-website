@@ -53,7 +53,7 @@ Every node below lists its purpose, owner, readers, writers, validation and rete
 
 ### `/securityEvents/{uid}/{eventId}`
 
-- **Schema**: `{type, at, ip, userAgent, detail?}` — types: signup, login, failed-login, logout, password-reset-request, password-change, email-verification, session-revoked. Never contains credentials.
+- **Schema**: `{type, at, source: "client-unverified"|"backend", ip, userAgent, detail?}` — events posted by the browser are telemetry (`client-unverified`); authoritative events (lockout blocks, revocations, guardian decisions) are written by the backend (`source: "backend"`). Never contains credentials.
 - **Readers**: self + staff claims. **Writers**: backend only (`.write: false` for all clients).
 - **Retention**: security/support data; disclosed in the Privacy Policy with a defined purpose.
 
@@ -104,6 +104,12 @@ Every node below lists its purpose, owner, readers, writers, validation and rete
 
 - **Schema**: `{actorUid, actorEmail, action, target?, detail?, at}`.
 - **Readers**: owner/administrator. **Writers**: backend only (`.write: false` for all clients) via `POST /api/admin/audit`; the actor identity is taken from the verified ID token.
+
+### `/guardianConsents/{requestId}` — backend-only
+
+- **Schema**: `{uid, accountEmail, guardianEmail, guardianName, tokenHash, status: "pending"|"granted"|"refused", createdAt, expiresAt, decidedAt?}`.
+- **Readers/Writers**: backend only (`.read: false`, `.write: false`). The raw consent token is never stored — only its SHA-256 hash. Requests expire after 14 days.
+- **Purpose**: server-verified guardian consent. Activation of a `pending-guardian-consent` account happens only through the confirm endpoint, never through suspension management.
 
 ### `/setupState/owner`
 

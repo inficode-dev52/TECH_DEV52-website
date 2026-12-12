@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { getPrivacyRequests, setPrivacyRequestStatus, writeAuditLog } from "../../services/admin";
+import { getPrivacyRequests, setPrivacyRequestStatus } from "../../services/admin";
 import type { PrivacyRequestRecord } from "../../types";
 import { Alert, EmptyState, Select, SkeletonCard } from "../../components/ui";
 import { formatTimestamp } from "../../lib/format";
@@ -24,7 +24,6 @@ export default function AdminPrivacyRequestsPage() {
 
   async function updateStatus(id: string, status: PrivacyRequestRecord["status"]) {
     await setPrivacyRequestStatus(id, status);
-    await writeAuditLog("privacyRequest.status", id, status);
     load();
   }
 

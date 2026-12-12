@@ -1,14 +1,13 @@
 import { errorJson, json, readJson, str, clientIp, userAgent, sha256Hex } from "../lib/http";
 import { pushId, requireUser, rdbGet, rdbSet, type VerifiedToken } from "../lib/firebase";
 import { clearOwnFailures, isLocked } from "../lib/lockout";
-import { checkRateLimit } from "../lib/rateLimit";
+import { enforceRateLimit } from "../lib/rateLimit";
 import { describeDevice } from "../lib/firebase";
 import type { Env } from "../../env";
 
 const ALLOWED_TYPES = new Set([
   "signup",
   "login",
-  "failed-login",
   "logout",
   "password-reset-request",
   "password-change",
@@ -24,7 +23,7 @@ export async function handleAuthEvent(
   identity: VerifiedToken
 ): Promise<Response> {
   const ip = clientIp(request);
-  const limit = checkRateLimit(`auth-event:${identity.uid}:${ip}`, 60, 5 * 60 * 1000);
+  const limit = await enforceRateLimit(env, `auth-event:${identity.uid}:${ip}`, 60, 5 * 60 * 1000);
   if (!limit.allowed) {
     return errorJson(429, "rate-limited", `Too many requests. Retry in ${limit.retryAfterSeconds} seconds.`);
   }
@@ -53,6 +52,7 @@ export async function handleAuthEvent(
       await rdbSet(env, `securityEvents/${identity.uid}/${eventId}`, {
         type: "login-blocked-lockout",
         at: Date.now(),
+        source: "backend",
         ip,
         userAgent: userAgent(request)
       });
@@ -65,6 +65,7 @@ export async function handleAuthEvent(
   await rdbSet(env, `securityEvents/${identity.uid}/${eventId}`, {
     type,
     at: Date.now(),
+    source: "client-unverified",
     ip,
     userAgent: ua,
     ...(typeof body?.detail === "string" ? { detail: body.detail.slice(0, 300) } : {})

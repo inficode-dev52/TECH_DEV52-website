@@ -9,6 +9,7 @@ export interface Env {
   SETUP_SECRET: string;
   RESEND_API_KEY?: string;
   EMAIL_FROM?: string;
+  RATE_LIMIT_KV?: KVNamespace;
 }
 
 export type Handler = (request: Request, env: Env) => Promise<Response>;

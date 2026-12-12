@@ -12,6 +12,7 @@ export interface VerifiedToken {
   emailVerified: boolean;
   role?: string;
   admin: boolean;
+  suspended: boolean;
 }
 
 export async function verifyIdToken(token: string, env: Env): Promise<VerifiedToken | null> {
@@ -26,7 +27,8 @@ export async function verifyIdToken(token: string, env: Env): Promise<VerifiedTo
       email: typeof payload.email === "string" ? payload.email : undefined,
       emailVerified: payload.email_verified === true,
       role: typeof payload.role === "string" ? payload.role : undefined,
-      admin: payload.admin === true
+      admin: payload.admin === true,
+      suspended: payload.suspended === true
     };
   } catch {
     return null;
@@ -39,20 +41,36 @@ export function bearerToken(request: Request): string | null {
   return header.slice(7).trim() || null;
 }
 
-export async function requireUser(request: Request, env: Env): Promise<VerifiedToken | null> {
+export async function requireUser(
+  request: Request,
+  env: Env,
+  options: { allowPendingGuardianConsent?: boolean } = {}
+): Promise<VerifiedToken | null> {
   const token = bearerToken(request);
   if (!token) return null;
-  return verifyIdToken(token, env);
+  const identity = await verifyIdToken(token, env);
+  if (!identity || identity.suspended) return null;
+
+  let profile: { accountStatus?: string } | null;
+  try {
+    profile = (await rdbGet(env, `users/${identity.uid}`)) as { accountStatus?: string } | null;
+  } catch {
+    return null;
+  }
+  const status = profile?.accountStatus ?? "active";
+  if (status === "suspended") return null;
+  if (status === "pending-guardian-consent" && !options.allowPendingGuardianConsent) return null;
+  return identity;
 }
 
 export function isStaff(identity: VerifiedToken | null): boolean {
-  if (!identity) return false;
+  if (!identity || identity.suspended) return false;
   if (identity.admin) return true;
   return identity.role === "owner" || identity.role === "administrator" || identity.role === "support";
 }
 
 export function isOwnerOrAdmin(identity: VerifiedToken | null): boolean {
-  if (!identity) return false;
+  if (!identity || identity.suspended) return false;
   return identity.admin && (identity.role === "owner" || identity.role === "administrator");
 }
 

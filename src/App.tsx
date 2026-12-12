@@ -23,6 +23,7 @@ const ArticleDetailPage = lazy(() => import("./pages/ArticleDetailPage"));
 const LoginPage = lazy(() => import("./features/auth/LoginPage"));
 const SignupPage = lazy(() => import("./features/auth/SignupPage"));
 const ForgotPasswordPage = lazy(() => import("./features/auth/ForgotPasswordPage"));
+const GuardianConsentPage = lazy(() => import("./features/auth/GuardianConsentPage"));
 const DashboardLayout = lazy(() => import("./features/users/DashboardLayout"));
 const DashboardOverview = lazy(() => import("./features/users/DashboardOverview"));
 const DashboardProfile = lazy(() => import("./features/users/DashboardProfile"));
@@ -181,6 +182,7 @@ export default function App() {
           <Route path="login" element={lazyEl(<LoginPage />)} />
           <Route path="signup" element={lazyEl(<SignupPage />)} />
           <Route path="forgot-password" element={lazyEl(<ForgotPasswordPage />)} />
+          <Route path="guardian-consent" element={lazyEl(<GuardianConsentPage />)} />
           <Route
             path="dashboard"
             element={

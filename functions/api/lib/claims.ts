@@ -26,3 +26,7 @@ export function staffRole(claims: AccountClaims): string | null {
   if (claims.admin !== true) return null;
   return typeof claims.role === "string" ? claims.role : null;
 }
+
+export function claimsSuspended(claims: AccountClaims): boolean {
+  return claims.suspended === true;
+}
